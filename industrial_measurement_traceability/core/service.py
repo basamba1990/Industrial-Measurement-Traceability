@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 import uuid
 from datetime import datetime, timezone
@@ -9,11 +10,10 @@ from industrial_measurement_traceability.integrity.canonical import canonical_by
 from industrial_measurement_traceability.interfaces.contracts import EventStore, ModelRunner
 from industrial_measurement_traceability.models.contracts import TraceReceipt
 from .errors import (
-    DelayedMeasurement, DuplicateMeasurement, InvalidMeasurement,
-    MissingMeasurement, ModelEvidenceMismatch, ModelExecutionFailed,
-    RunnerUnavailable, StaleMeasurement, TraceError,
+    DelayedMeasurement, DuplicateMeasurement, EventChainInvalid,
+    InvalidMeasurement, MissingMeasurement, ModelEvidenceMismatch,
+    ModelExecutionFailed, RunnerUnavailable, StaleMeasurement, TraceError,
 )
-
 
 UNIT_NORMALIZERS: dict[tuple[str, str], tuple[str, Callable[[float], float], str]] = {
     ("pressure", "Pa"): ("Pa", lambda x: x, "identity"),
@@ -39,7 +39,7 @@ def parse_time(value: Any, field: str) -> datetime:
 
 
 class InMemoryAppendOnlyEventStore:
-    """Synthetic/test store. It is not a production persistence adapter."""
+    """Synthetic/test store; it is not immutable production persistence."""
 
     def __init__(self) -> None:
         self._events: dict[str, list[dict[str, Any]]] = {}
@@ -54,41 +54,72 @@ class InMemoryAppendOnlyEventStore:
         body = {
             "event_id": str(uuid.uuid4()), "trace_id": trace_id,
             "owner_id": owner_id, "sequence": len(previous),
-            "event_type": event_type, "payload": payload,
+            "event_type": event_type, "payload": copy.deepcopy(payload),
             "occurred_at": occurred_at,
             "previous_event_hash": previous[-1]["event_hash"] if previous else None,
         }
         event = {**body, "event_hash": sha256_hex(body)}
-        previous.append(event)
-        return event
+        previous.append(copy.deepcopy(event))
+        return copy.deepcopy(event)
 
     def events(self, trace_id: str, owner_id: str) -> list[dict[str, Any]]:
         if self._owners.get(trace_id) != owner_id:
             return []
-        return [dict(event) for event in self._events.get(trace_id, [])]
+        return copy.deepcopy(self._events.get(trace_id, []))
 
-    def find_measurement(self, source_id: str, measurement_id: str) -> str | None:
-        for trace_id, events in self._events.items():
-            if any(e["event_type"] == "quality_checks_passed"
-                   and e["payload"].get("source_id") == source_id
-                   and e["payload"].get("measurement_id") == measurement_id
-                   for e in events):
-                return trace_id
-        return None
+    def find_measurement(self, source_id: str, measurement_id: str) -> bool:
+        """Global uniqueness is reported as a boolean; no other owner trace ID is disclosed."""
+        return any(
+            event.get("event_type") == "quality_checks_passed"
+            and isinstance(event.get("payload"), dict)
+            and event["payload"].get("source_id") == source_id
+            and event["payload"].get("measurement_id") == measurement_id
+            for events in self._events.values() for event in events
+        )
 
 
 def verify_event_chain(events: list[dict[str, Any]]) -> bool:
+    """Return False for every malformed, empty, reordered, or tampered chain."""
+    if not isinstance(events, list) or not events:
+        return False
     previous_hash = None
-    for index, event in enumerate(events):
-        body = {key: event[key] for key in (
-            "event_id", "trace_id", "owner_id", "sequence", "event_type",
-            "payload", "occurred_at", "previous_event_hash")}
-        if event.get("sequence") != index or event.get("previous_event_hash") != previous_hash:
-            return False
-        if sha256_hex(body) != event.get("event_hash"):
-            return False
-        previous_hash = event["event_hash"]
+    required = {
+        "event_id", "trace_id", "owner_id", "sequence", "event_type",
+        "payload", "occurred_at", "previous_event_hash", "event_hash",
+    }
+    try:
+        for index, event in enumerate(events):
+            if not isinstance(event, dict) or set(event) != required:
+                return False
+            if not all(isinstance(event[key], str) and event[key] for key in
+                       ("event_id", "trace_id", "owner_id", "event_type", "occurred_at", "event_hash")):
+                return False
+            if not isinstance(event["sequence"], int) or isinstance(event["sequence"], bool):
+                return False
+            if not isinstance(event["payload"], dict):
+                return False
+            if event["previous_event_hash"] is not None and not isinstance(event["previous_event_hash"], str):
+                return False
+            if len(event["event_hash"]) != 64 or any(c not in "0123456789abcdef" for c in event["event_hash"]):
+                return False
+            body = {key: event[key] for key in required if key != "event_hash"}
+            if event["sequence"] != index or event["previous_event_hash"] != previous_hash:
+                return False
+            if sha256_hex(body) != event["event_hash"]:
+                return False
+            previous_hash = event["event_hash"]
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return False
     return True
+
+
+def _digest_matches(value: Any, digest: Any) -> bool:
+    if not isinstance(digest, str):
+        return False
+    try:
+        return sha256_hex(value) == digest
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
 
 
 class MeasurementTraceService:
@@ -112,24 +143,23 @@ class MeasurementTraceService:
     def receive(self, measurement: dict[str, Any], owner_id: str) -> dict[str, Any]:
         trace_id = str(uuid.uuid4())
         received_at = self.clock().astimezone(timezone.utc)
-        original = dict(measurement) if isinstance(measurement, dict) else {"raw": measurement}
+        original = copy.deepcopy(measurement) if isinstance(measurement, dict) else {"raw": measurement}
         self._event(trace_id, owner_id, "measurement_received", {
             "measurement": original, "received_at": received_at.isoformat(),
             "synthetic": bool(original.get("synthetic", False)),
         })
         try:
             accepted = self._validate(original, received_at)
-            existing = self.store.find_measurement(accepted["source_id"], accepted["measurement_id"])
-            if existing:
+            if self.store.find_measurement(accepted["source_id"], accepted["measurement_id"]):
                 self._event(trace_id, owner_id, "measurement_rejected", {
-                    "reason_code": DuplicateMeasurement.code, "duplicate_of_trace_id": existing,
+                    "reason_code": DuplicateMeasurement.code,
                 })
                 raise DuplicateMeasurement("Duplicate source_id and measurement_id.")
             self._event(trace_id, owner_id, "quality_checks_passed", accepted)
             self._event(trace_id, owner_id, "measurement_normalized", accepted["transformation"])
             return {"trace_id": trace_id, "status": "ACCEPTED", **accepted}
         except TraceError as exc:
-            if not any(e["event_type"] == "measurement_rejected" for e in self.store.events(trace_id, owner_id)):
+            if not any(e.get("event_type") == "measurement_rejected" for e in self.store.events(trace_id, owner_id)):
                 self._event(trace_id, owner_id, "measurement_rejected", {
                     "reason_code": exc.code, "reason": str(exc),
                 })
@@ -161,15 +191,14 @@ class MeasurementTraceService:
         if normalizer is None:
             raise InvalidMeasurement(f"Unsupported unit {value['unit']!r} for quantity {value['quantity']!r}.")
         normalized_unit, transform, transform_id = normalizer
-        normalized_value = transform(float(value["value"]))
         return {
             "measurement_id": value["measurement_id"], "source_id": value["source_id"],
             "quantity": value["quantity"], "original_value": value["value"],
             "original_unit": value["unit"], "observed_at": observed_at.isoformat(),
-            "received_at": received_at.isoformat(), "source_metadata": value.get("source_metadata", {}),
+            "received_at": received_at.isoformat(), "source_metadata": copy.deepcopy(value.get("source_metadata", {})),
             "synthetic": bool(value.get("synthetic", False)),
             "quality": {"status": "PASS", "checks": ["required_fields", "finite_value", "timezone", "freshness", "unit_contract"]},
-            "transformation": {"id": transform_id, "normalized_value": normalized_value, "normalized_unit": normalized_unit},
+            "transformation": {"id": transform_id, "normalized_value": transform(float(value["value"])), "normalized_unit": normalized_unit},
         }
 
     def execute(self, trace_id: str, owner_id: str, expected_model_version: str,
@@ -177,8 +206,10 @@ class MeasurementTraceService:
         events = self.store.events(trace_id, owner_id)
         if not events:
             raise MissingMeasurement("No measurement trace exists for this owner.")
+        if not verify_event_chain(events):
+            raise EventChainInvalid("Event chain is invalid; model execution is blocked.")
         accepted = next((e["payload"] for e in reversed(events)
-                         if e["event_type"] == "quality_checks_passed"), None)
+                         if e.get("event_type") == "quality_checks_passed"), None)
         if accepted is None:
             raise MissingMeasurement("No accepted measurement is linked to this trace.")
         if not self.runner:
@@ -216,11 +247,11 @@ class MeasurementTraceService:
             "run_id": run_id, "model_version": result.model_version,
             "consumed_input_sha256": result.consumed_input_sha256,
         })
-        output = dict(result.output)
+        output = copy.deepcopy(result.output)
         self._event(trace_id, owner_id, "model_output_recorded", {
             "run_id": run_id, "model_version": result.model_version,
             "input_sha256": input_digest, "output": output,
-            "output_sha256": sha256_hex(output), "parameters": result.parameters,
+            "output_sha256": sha256_hex(output), "parameters": copy.deepcopy(result.parameters),
         })
         return self.receipt(trace_id, owner_id)
 
@@ -231,36 +262,66 @@ class MeasurementTraceService:
         valid = verify_event_chain(events)
         by_type: dict[str, list[dict[str, Any]]] = {}
         for event in events:
-            by_type.setdefault(event["event_type"], []).append(event["payload"])
+            kind, payload = event.get("event_type"), event.get("payload")
+            if isinstance(kind, str) and isinstance(payload, dict):
+                by_type.setdefault(kind, []).append(payload)
         received = by_type.get("measurement_received", [{}])[0]
         accepted = by_type.get("quality_checks_passed", [{}])[0]
-        transmitted = by_type.get("model_input_transmitted", [{}])
-        consumed = by_type.get("model_input_consumed", [{}])
-        outputs = by_type.get("model_output_recorded", [{}])
+        rejected = tuple(by_type.get("measurement_rejected", []))
+        transmitted = by_type.get("model_input_transmitted", [])
+        consumed = by_type.get("model_input_consumed", [])
+        outputs = by_type.get("model_output_recorded", [])
+        t = transmitted[-1] if transmitted else None
+        c = consumed[-1] if consumed else None
+        o = outputs[-1] if outputs else None
+        run_ids = [x.get("run_id") for x in (t, c, o) if x is not None]
+        run_id_consistent = (
+            len(run_ids) == 3 and all(isinstance(run_id, str) and run_id for run_id in run_ids)
+            and len(set(run_ids)) == 1
+        )
         status = "INCONCLUSIVE"
-        if by_type.get("measurement_rejected"):
+        if rejected:
             status = "REJECTED"
-        elif accepted and transmitted and consumed and outputs and valid:
-            t, c, o = transmitted[-1], consumed[-1], outputs[-1]
-            if (t.get("run_id") == c.get("run_id") == o.get("run_id")
-                    and t.get("model_version") == c.get("model_version") == o.get("model_version")
+        elif accepted and t and c and o and valid:
+            if (run_id_consistent and t.get("model_version") == c.get("model_version") == o.get("model_version")
                     and t.get("input_sha256") == c.get("consumed_input_sha256") == o.get("input_sha256")
-                    and o.get("output_sha256") == sha256_hex(o.get("output"))):
+                    and _digest_matches(o.get("output"), o.get("output_sha256"))):
                 status = "VERIFIED_SOFTWARE_TRACE"
         expected = ("measurement_received", "quality_checks_passed", "model_input_transmitted",
                     "model_input_consumed", "model_output_recorded")
         missing = [kind for kind in expected if not by_type.get(kind)]
+        reasons: list[str] = []
         if not valid:
             missing.append("event_chain_integrity")
+            reasons.append("event_chain_integrity_invalid")
+        reasons.extend(f"missing_{kind}" for kind in missing if kind != "event_chain_integrity")
+        if status != "VERIFIED_SOFTWARE_TRACE":
+            if by_type.get("model_execution_failed"):
+                reasons.append("model_execution_failed")
+            if by_type.get("model_evidence_mismatch"):
+                reasons.append("model_evidence_mismatch")
+            if by_type.get("execution_blocked"):
+                reasons.append("execution_blocked")
+        if t and c and o and not run_id_consistent:
+            reasons.append("run_id_inconsistent")
+        if t and c and t.get("input_sha256") != c.get("consumed_input_sha256"):
+            reasons.append("input_digest_inconsistent")
+        if o and not _digest_matches(o.get("output"), o.get("output_sha256")):
+            reasons.append("output_digest_inconsistent")
         return TraceReceipt(
             trace_id=trace_id, status=status,
             verification_classification="PARTIALLY_IMPLEMENTED" if status == "VERIFIED_SOFTWARE_TRACE" else "INCONCLUSIVE",
             measurement=accepted or received.get("measurement", {}),
-            model_version=consumed[-1].get("model_version") if consumed else None,
-            run_id=outputs[-1].get("run_id") if outputs else None,
-            output=outputs[-1].get("output") if outputs else None,
-            input_sha256=transmitted[-1].get("input_sha256") if transmitted else None,
-            consumed_input_sha256=consumed[-1].get("consumed_input_sha256") if consumed else None,
-            output_sha256=outputs[-1].get("output_sha256") if outputs else None,
-            event_chain_valid=valid, evidence_events=tuple(events), missing_evidence=tuple(missing),
+            measurement_received=received.get("measurement"),
+            measurement_validated=accepted or None,
+            measurement_rejected=rejected, transmitted_input=t.get("input") if t else None,
+            consumed_input=c, recorded_output=o, run_id_consistent=run_id_consistent,
+            model_version=c.get("model_version") if c else None,
+            run_id=o.get("run_id") if o else None, output=o.get("output") if o else None,
+            input_sha256=t.get("input_sha256") if t else None,
+            consumed_input_sha256=c.get("consumed_input_sha256") if c else None,
+            output_sha256=o.get("output_sha256") if o else None,
+            event_chain_valid=valid, evidence_events=tuple(copy.deepcopy(events)),
+            missing_evidence=tuple(dict.fromkeys(missing)),
+            inconclusive_reasons=tuple(dict.fromkeys(reasons)),
         )

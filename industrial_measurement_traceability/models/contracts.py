@@ -19,6 +19,13 @@ class TraceReceipt:
     status: str
     verification_classification: str
     measurement: dict[str, Any]
+    measurement_received: dict[str, Any] | None
+    measurement_validated: dict[str, Any] | None
+    measurement_rejected: tuple[dict[str, Any], ...]
+    transmitted_input: dict[str, Any] | None
+    consumed_input: dict[str, Any] | None
+    recorded_output: dict[str, Any] | None
+    run_id_consistent: bool
     model_version: str | None
     run_id: str | None
     output: dict[str, Any] | None
@@ -28,3 +35,4 @@ class TraceReceipt:
     event_chain_valid: bool
     evidence_events: tuple[dict[str, Any], ...]
     missing_evidence: tuple[str, ...]
+    inconclusive_reasons: tuple[str, ...]

@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 
 from industrial_measurement_traceability.core.errors import (
     DelayedMeasurement, DuplicateMeasurement, InvalidMeasurement,
-    MissingMeasurement, ModelEvidenceMismatch, ModelExecutionFailed,
+    EventChainInvalid, MissingMeasurement, ModelEvidenceMismatch, ModelExecutionFailed,
     StaleMeasurement,
 )
 from industrial_measurement_traceability.core.service import (
     InMemoryAppendOnlyEventStore, MeasurementTraceService, verify_event_chain,
 )
-from industrial_measurement_traceability.integrity.canonical import canonical_bytes, sha256_bytes
+from industrial_measurement_traceability.integrity.canonical import canonical_bytes, sha256_bytes, sha256_hex
 from industrial_measurement_traceability.models.contracts import ModelResult
 
 
@@ -26,9 +26,10 @@ class FixedClock:
 
 class SyntheticRunner:
     model_version = "synthetic-model-v1"
-    def __init__(self, failure=None, mismatch=False):
+    def __init__(self, failure=None, mismatch=False, bad_output_digest=False):
         self.failure = failure
         self.mismatch = mismatch
+        self.bad_output_digest = bad_output_digest
         self.last_input = None
     def run(self, run_id, canonical_input, parameters):
         self.last_input = bytes(canonical_input)
@@ -38,13 +39,17 @@ class SyntheticRunner:
         digest = sha256_bytes(canonical_input)
         if self.mismatch:
             digest = "0" * 64
-        return ModelResult(
+        result = ModelResult(
             run_id=run_id if not self.mismatch else "other-run",
             model_version=self.model_version,
             output={"predicted_pressure_pa": decoded["value"] * 1.01},
             consumed_input_sha256=digest,
             parameters=parameters,
         )
+        if self.bad_output_digest:
+            return ModelResult(result.run_id, result.model_version, result.output,
+                               result.consumed_input_sha256, result.parameters)
+        return result
 
 
 class CoreTests(unittest.TestCase):
@@ -118,6 +123,38 @@ class CoreTests(unittest.TestCase):
         events[-1]["previous_event_hash"] = "broken"
         self.assertFalse(verify_event_chain(events))
 
+    def test_08b_tampered_chain_blocks_execution_before_runner(self):
+        accepted = self.accepted()
+        self.store._events[accepted["trace_id"]][0]["payload"]["measurement"]["value"] = 999
+        with self.assertRaises(EventChainInvalid):
+            self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        self.assertEqual(self.runner.last_input, None)
+
+    def test_08c_returned_nested_event_mutation_does_not_change_store(self):
+        accepted = self.accepted()
+        returned = self.store.events(accepted["trace_id"], self.owner)
+        returned[0]["payload"]["measurement"]["value"] = 777
+        stored = self.store.events(accepted["trace_id"], self.owner)
+        self.assertEqual(stored[0]["payload"]["measurement"]["value"], 2.0)
+
+    def test_08d_missing_field_and_reordering_are_invalid(self):
+        accepted = self.accepted()
+        events = self.store.events(accepted["trace_id"], self.owner)
+        del events[0]["event_hash"]
+        self.assertFalse(verify_event_chain(events))
+        reordered = self.store.events(accepted["trace_id"], self.owner)
+        reordered[0], reordered[1] = reordered[1], reordered[0]
+        self.assertFalse(verify_event_chain(reordered))
+        extended = self.store.events(accepted["trace_id"], self.owner)
+        extended[0]["unhashed_extension"] = "injected"
+        self.assertFalse(verify_event_chain(extended))
+
+    def test_08e_malformed_and_ambiguous_json_are_rejected(self):
+        for malformed in ([], [{}], [{"sequence": "0"}], [{"payload": {1: "x"}}]):
+            self.assertFalse(verify_event_chain(malformed))
+        with self.assertRaises(TypeError):
+            canonical_bytes({1: "integer-key"})
+
     def test_09_successful_model_execution_and_receipt(self):
         accepted = self.accepted()
         receipt = self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1", {"case": "synthetic"})
@@ -126,6 +163,12 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(receipt.event_chain_valid)
         self.assertEqual(receipt.input_sha256, receipt.consumed_input_sha256)
         self.assertTrue(receipt.evidence_events)
+        self.assertIsNotNone(receipt.measurement_received)
+        self.assertIsNotNone(receipt.measurement_validated)
+        self.assertIsNotNone(receipt.transmitted_input)
+        self.assertIsNotNone(receipt.consumed_input)
+        self.assertIsNotNone(receipt.recorded_output)
+        self.assertTrue(receipt.run_id_consistent)
 
     def test_10_model_execution_failure(self):
         accepted = self.accepted()
@@ -140,6 +183,85 @@ class CoreTests(unittest.TestCase):
         self.runner.mismatch = True
         with self.assertRaises(ModelEvidenceMismatch):
             self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+
+    def test_11b_model_version_change_is_blocked(self):
+        accepted = self.accepted()
+        self.runner.model_version = "synthetic-model-v2"
+        with self.assertRaises(ModelEvidenceMismatch):
+            self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+
+    def test_11c_output_evidence_mismatch_is_inconclusive(self):
+        accepted = self.accepted()
+        self.runner.mismatch = True
+        with self.assertRaises(ModelEvidenceMismatch):
+            self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.status, "INCONCLUSIVE")
+        self.assertIn("model_evidence_mismatch", receipt.inconclusive_reasons)
+
+    def test_11d_output_digest_tampering_is_inconclusive(self):
+        accepted = self.accepted()
+        self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        events = self.store._events[accepted["trace_id"]]
+        output_event = next(event for event in events if event["event_type"] == "model_output_recorded")
+        output_event["payload"]["output"]["predicted_pressure_pa"] = 999999
+        previous = None
+        for index, event in enumerate(events):
+            event["sequence"] = index
+            event["previous_event_hash"] = previous
+            body = {key: event[key] for key in (
+                "event_id", "trace_id", "owner_id", "sequence", "event_type",
+                "payload", "occurred_at", "previous_event_hash")}
+            event["event_hash"] = sha256_hex(body)
+            previous = event["event_hash"]
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.status, "INCONCLUSIVE")
+        self.assertIn("output_digest_inconsistent", receipt.inconclusive_reasons)
+
+    def test_11e_malformed_output_is_reported_as_inconclusive(self):
+        accepted = self.accepted()
+        self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        events = self.store._events[accepted["trace_id"]]
+        output_event = next(event for event in events if event["event_type"] == "model_output_recorded")
+        output_event["payload"]["output"] = {1: "non-canonical"}
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.status, "INCONCLUSIVE")
+        self.assertFalse(receipt.event_chain_valid)
+        self.assertIn("output_digest_inconsistent", receipt.inconclusive_reasons)
+
+    def test_11f_unhashable_run_ids_are_reported_as_inconclusive(self):
+        accepted = self.accepted()
+        self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        events = self.store._events[accepted["trace_id"]]
+        for event in events:
+            if event["event_type"] in {
+                "model_input_transmitted", "model_input_consumed", "model_output_recorded",
+            }:
+                event["payload"]["run_id"] = {"malformed": "run-id"}
+        previous = None
+        for index, event in enumerate(events):
+            event["sequence"] = index
+            event["previous_event_hash"] = previous
+            body = {key: event[key] for key in (
+                "event_id", "trace_id", "owner_id", "sequence", "event_type",
+                "payload", "occurred_at", "previous_event_hash")}
+            event["event_hash"] = sha256_hex(body)
+            previous = event["event_hash"]
+        self.assertTrue(verify_event_chain(events))
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.status, "INCONCLUSIVE")
+        self.assertTrue(receipt.event_chain_valid)
+        self.assertFalse(receipt.run_id_consistent)
+        self.assertIn("run_id_inconsistent", receipt.inconclusive_reasons)
+
+    def test_11g_verified_run_is_not_marked_inconclusive_by_later_block(self):
+        accepted = self.accepted()
+        self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v1")
+        with self.assertRaises(ModelEvidenceMismatch):
+            self.service.execute(accepted["trace_id"], self.owner, "synthetic-model-v2")
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.status, "VERIFIED_SOFTWARE_TRACE")
+        self.assertNotIn("execution_blocked", receipt.inconclusive_reasons)
 
     def test_12_receipt_replays_and_verifies(self):
         accepted = self.accepted()
@@ -159,6 +281,14 @@ class CoreTests(unittest.TestCase):
         accepted = self.accepted()
         with self.assertRaises(MissingMeasurement):
             self.service.receipt(accepted["trace_id"], "other-owner")
+
+    def test_cross_owner_duplicate_does_not_disclose_existing_trace_id(self):
+        self.accepted()
+        with self.assertRaises(DuplicateMeasurement):
+            self.service.receive(self.measurement(), "other-owner")
+        other_trace = next(trace for trace, owner in self.store._owners.items() if owner == "other-owner")
+        rejected = self.store.events(other_trace, "other-owner")[-1]["payload"]
+        self.assertNotIn("duplicate_of_trace_id", rejected)
 
 
 if __name__ == "__main__":

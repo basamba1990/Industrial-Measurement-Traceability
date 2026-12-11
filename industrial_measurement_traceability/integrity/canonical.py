@@ -10,7 +10,9 @@ def json_safe(value: Any) -> Any:
     if isinstance(value, float) and not math.isfinite(value):
         return {"$non_finite_number": repr(value)}
     if isinstance(value, dict):
-        return {str(key): json_safe(item) for key, item in value.items()}
+        if any(not isinstance(key, str) for key in value):
+            raise TypeError("Canonical JSON objects require string keys.")
+        return {key: json_safe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [json_safe(item) for item in value]
     return value

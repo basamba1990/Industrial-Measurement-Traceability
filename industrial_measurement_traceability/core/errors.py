@@ -32,3 +32,7 @@ class ModelExecutionFailed(TraceError):
 
 class ModelEvidenceMismatch(TraceError):
     code = "MODEL_EVIDENCE_MISMATCH"
+
+
+class EventChainInvalid(TraceError):
+    code = "EVENT_CHAIN_INVALID"
