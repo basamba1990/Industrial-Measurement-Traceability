@@ -1,0 +1,1049 @@
+{
+  "demo_attempt_status": "VERIFIED_SOFTWARE_TRACE",
+  "receive_error": null,
+  "receive_accepted": true,
+  "runner_invoked": true,
+  "runner_invocation_count": 1,
+  "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+  "runner_version": "metropt3-deterministic-trace-harness-v1",
+  "selected_measurement": {
+    "source_id": "UCI-MetroPT3-AirCompressor",
+    "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+    "quantity": "temperature",
+    "value": 53.60000000000001,
+    "unit": "degC",
+    "observed_at": "2020-02-01 00:00:00",
+    "source_metadata": {
+      "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+      "signal_name": "Oil_temperature",
+      "raw_value": "53.60000000000001",
+      "raw_unit_symbol": "°C",
+      "service_unit_label": "degC",
+      "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+      "csv_filename": "MetroPT3(AirCompressor).csv",
+      "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+      "csv_line_number": 2,
+      "first_unlabelled_field_raw": "0",
+      "raw_timestamp": "2020-02-01 00:00:00",
+      "timestamp_timezone": null,
+      "timestamp_timezone_status": "unknown_not_documented",
+      "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+      "timestamp_is_absolute_instant": false,
+      "execution_mode": "historical_replay",
+      "source_sequence": 1,
+      "relative_interval_seconds": null,
+      "relative_interval_status": "no_predecessor",
+      "large_gap_threshold_seconds": 20.0,
+      "temporal_limits": {
+        "mode": "historical_replay",
+        "freshness": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "delivery_delay": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "future_timestamp": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "source_order": {
+          "status": "VALIDATED",
+          "basis": "one_based_csv_record_sequence"
+        },
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "dataset_interval_audit": {
+          "timestamp_parse_invalid_count": 0,
+          "timestamp_duplicate_count": 0,
+          "timestamp_non_monotonic_count": 0,
+          "timestamp_zero_interval_count": 0,
+          "timestamp_incomparable_count": 0,
+          "positive_interval_count": 1516947,
+          "interval_median_seconds": 10.0,
+          "large_gap_count": 351
+        }
+      }
+    },
+    "synthetic": false
+  },
+  "trace_receipt": {
+    "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+    "status": "VERIFIED_SOFTWARE_TRACE",
+    "verification_classification": "PARTIALLY_IMPLEMENTED",
+    "measurement": {
+      "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+      "source_id": "UCI-MetroPT3-AirCompressor",
+      "quantity": "temperature",
+      "original_value": 53.60000000000001,
+      "original_unit": "degC",
+      "observed_at": "2020-02-01 00:00:00",
+      "raw_timestamp": "2020-02-01 00:00:00",
+      "received_at": "2026-12-12T13:02:52.190600+00:00",
+      "timestamp_timezone": null,
+      "timestamp_timezone_status": "unknown_not_documented",
+      "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+      "timestamp_is_absolute_instant": false,
+      "execution_mode": "historical_replay",
+      "source_sequence": 1,
+      "relative_interval_seconds": null,
+      "relative_interval_status": "no_predecessor",
+      "temporal_limits": {
+        "mode": "historical_replay",
+        "freshness": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "delivery_delay": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "future_timestamp": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "source_order": {
+          "status": "VALIDATED",
+          "basis": "one_based_csv_record_sequence"
+        },
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "dataset_interval_audit": {
+          "timestamp_parse_invalid_count": 0,
+          "timestamp_duplicate_count": 0,
+          "timestamp_non_monotonic_count": 0,
+          "timestamp_zero_interval_count": 0,
+          "timestamp_incomparable_count": 0,
+          "positive_interval_count": 1516947,
+          "interval_median_seconds": 10.0,
+          "large_gap_count": 351
+        }
+      },
+      "source_metadata": {
+        "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+        "signal_name": "Oil_temperature",
+        "raw_value": "53.60000000000001",
+        "raw_unit_symbol": "°C",
+        "service_unit_label": "degC",
+        "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+        "csv_filename": "MetroPT3(AirCompressor).csv",
+        "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+        "csv_line_number": 2,
+        "first_unlabelled_field_raw": "0",
+        "raw_timestamp": "2020-02-01 00:00:00",
+        "timestamp_timezone": null,
+        "timestamp_timezone_status": "unknown_not_documented",
+        "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+        "timestamp_is_absolute_instant": false,
+        "execution_mode": "historical_replay",
+        "source_sequence": 1,
+        "relative_interval_seconds": null,
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "temporal_limits": {
+          "mode": "historical_replay",
+          "freshness": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "delivery_delay": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "future_timestamp": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "source_order": {
+            "status": "VALIDATED",
+            "basis": "one_based_csv_record_sequence"
+          },
+          "relative_interval_status": "no_predecessor",
+          "large_gap_threshold_seconds": 20.0,
+          "dataset_interval_audit": {
+            "timestamp_parse_invalid_count": 0,
+            "timestamp_duplicate_count": 0,
+            "timestamp_non_monotonic_count": 0,
+            "timestamp_zero_interval_count": 0,
+            "timestamp_incomparable_count": 0,
+            "positive_interval_count": 1516947,
+            "interval_median_seconds": 10.0,
+            "large_gap_count": 351
+          }
+        }
+      },
+      "synthetic": false,
+      "quality": {
+        "status": "PASS",
+        "checks": [
+          "required_fields",
+          "finite_value",
+          "historical_timestamp_syntax",
+          "timezone_uncertainty_qualified",
+          "source_sequence",
+          "relative_interval",
+          "unit_contract"
+        ],
+        "freshness": "NOT_APPLICABLE",
+        "delivery_delay": "NOT_APPLICABLE",
+        "future_timestamp": "NOT_APPLICABLE"
+      },
+      "transformation": {
+        "id": "degC_to_K_v1",
+        "normalized_value": 326.75,
+        "normalized_unit": "K"
+      }
+    },
+    "measurement_received": {
+      "source_id": "UCI-MetroPT3-AirCompressor",
+      "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+      "quantity": "temperature",
+      "value": 53.60000000000001,
+      "unit": "degC",
+      "observed_at": "2020-02-01 00:00:00",
+      "source_metadata": {
+        "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+        "signal_name": "Oil_temperature",
+        "raw_value": "53.60000000000001",
+        "raw_unit_symbol": "°C",
+        "service_unit_label": "degC",
+        "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+        "csv_filename": "MetroPT3(AirCompressor).csv",
+        "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+        "csv_line_number": 2,
+        "first_unlabelled_field_raw": "0",
+        "raw_timestamp": "2020-02-01 00:00:00",
+        "timestamp_timezone": null,
+        "timestamp_timezone_status": "unknown_not_documented",
+        "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+        "timestamp_is_absolute_instant": false,
+        "execution_mode": "historical_replay",
+        "source_sequence": 1,
+        "relative_interval_seconds": null,
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "temporal_limits": {
+          "mode": "historical_replay",
+          "freshness": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "delivery_delay": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "future_timestamp": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "source_order": {
+            "status": "VALIDATED",
+            "basis": "one_based_csv_record_sequence"
+          },
+          "relative_interval_status": "no_predecessor",
+          "large_gap_threshold_seconds": 20.0,
+          "dataset_interval_audit": {
+            "timestamp_parse_invalid_count": 0,
+            "timestamp_duplicate_count": 0,
+            "timestamp_non_monotonic_count": 0,
+            "timestamp_zero_interval_count": 0,
+            "timestamp_incomparable_count": 0,
+            "positive_interval_count": 1516947,
+            "interval_median_seconds": 10.0,
+            "large_gap_count": 351
+          }
+        }
+      },
+      "synthetic": false
+    },
+    "measurement_validated": {
+      "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+      "source_id": "UCI-MetroPT3-AirCompressor",
+      "quantity": "temperature",
+      "original_value": 53.60000000000001,
+      "original_unit": "degC",
+      "observed_at": "2020-02-01 00:00:00",
+      "raw_timestamp": "2020-02-01 00:00:00",
+      "received_at": "2026-12-12T13:02:52.190600+00:00",
+      "timestamp_timezone": null,
+      "timestamp_timezone_status": "unknown_not_documented",
+      "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+      "timestamp_is_absolute_instant": false,
+      "execution_mode": "historical_replay",
+      "source_sequence": 1,
+      "relative_interval_seconds": null,
+      "relative_interval_status": "no_predecessor",
+      "temporal_limits": {
+        "mode": "historical_replay",
+        "freshness": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "delivery_delay": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "future_timestamp": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "source_order": {
+          "status": "VALIDATED",
+          "basis": "one_based_csv_record_sequence"
+        },
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "dataset_interval_audit": {
+          "timestamp_parse_invalid_count": 0,
+          "timestamp_duplicate_count": 0,
+          "timestamp_non_monotonic_count": 0,
+          "timestamp_zero_interval_count": 0,
+          "timestamp_incomparable_count": 0,
+          "positive_interval_count": 1516947,
+          "interval_median_seconds": 10.0,
+          "large_gap_count": 351
+        }
+      },
+      "source_metadata": {
+        "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+        "signal_name": "Oil_temperature",
+        "raw_value": "53.60000000000001",
+        "raw_unit_symbol": "°C",
+        "service_unit_label": "degC",
+        "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+        "csv_filename": "MetroPT3(AirCompressor).csv",
+        "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+        "csv_line_number": 2,
+        "first_unlabelled_field_raw": "0",
+        "raw_timestamp": "2020-02-01 00:00:00",
+        "timestamp_timezone": null,
+        "timestamp_timezone_status": "unknown_not_documented",
+        "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+        "timestamp_is_absolute_instant": false,
+        "execution_mode": "historical_replay",
+        "source_sequence": 1,
+        "relative_interval_seconds": null,
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "temporal_limits": {
+          "mode": "historical_replay",
+          "freshness": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "delivery_delay": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "future_timestamp": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "source_order": {
+            "status": "VALIDATED",
+            "basis": "one_based_csv_record_sequence"
+          },
+          "relative_interval_status": "no_predecessor",
+          "large_gap_threshold_seconds": 20.0,
+          "dataset_interval_audit": {
+            "timestamp_parse_invalid_count": 0,
+            "timestamp_duplicate_count": 0,
+            "timestamp_non_monotonic_count": 0,
+            "timestamp_zero_interval_count": 0,
+            "timestamp_incomparable_count": 0,
+            "positive_interval_count": 1516947,
+            "interval_median_seconds": 10.0,
+            "large_gap_count": 351
+          }
+        }
+      },
+      "synthetic": false,
+      "quality": {
+        "status": "PASS",
+        "checks": [
+          "required_fields",
+          "finite_value",
+          "historical_timestamp_syntax",
+          "timezone_uncertainty_qualified",
+          "source_sequence",
+          "relative_interval",
+          "unit_contract"
+        ],
+        "freshness": "NOT_APPLICABLE",
+        "delivery_delay": "NOT_APPLICABLE",
+        "future_timestamp": "NOT_APPLICABLE"
+      },
+      "transformation": {
+        "id": "degC_to_K_v1",
+        "normalized_value": 326.75,
+        "normalized_unit": "K"
+      }
+    },
+    "measurement_rejected": [],
+    "transmitted_input": {
+      "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+      "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+      "source_id": "UCI-MetroPT3-AirCompressor",
+      "quantity": "temperature",
+      "value": 326.75,
+      "unit": "K",
+      "model_version": "metropt3-deterministic-trace-harness-v1",
+      "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+      "parameters": {
+        "mode": "historical_replay",
+        "not_a_predictive_model": true
+      },
+      "execution_mode": "historical_replay",
+      "temporal_context": {
+        "raw_timestamp": "2020-02-01 00:00:00",
+        "timestamp_timezone": null,
+        "timestamp_timezone_status": "unknown_not_documented",
+        "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+        "timestamp_is_absolute_instant": false,
+        "source_sequence": 1,
+        "relative_interval_seconds": null,
+        "relative_interval_status": "no_predecessor",
+        "temporal_limits": {
+          "mode": "historical_replay",
+          "freshness": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "delivery_delay": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "future_timestamp": {
+            "status": "NOT_APPLICABLE",
+            "reason": "source_timezone_unknown"
+          },
+          "source_order": {
+            "status": "VALIDATED",
+            "basis": "one_based_csv_record_sequence"
+          },
+          "relative_interval_status": "no_predecessor",
+          "large_gap_threshold_seconds": 20.0,
+          "dataset_interval_audit": {
+            "timestamp_parse_invalid_count": 0,
+            "timestamp_duplicate_count": 0,
+            "timestamp_non_monotonic_count": 0,
+            "timestamp_zero_interval_count": 0,
+            "timestamp_incomparable_count": 0,
+            "positive_interval_count": 1516947,
+            "interval_median_seconds": 10.0,
+            "large_gap_count": 351
+          }
+        }
+      }
+    },
+    "consumed_input": {
+      "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+      "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+      "model_version": "metropt3-deterministic-trace-harness-v1",
+      "transmitted_input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+      "consumed_input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a"
+    },
+    "recorded_output": {
+      "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+      "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+      "model_version": "metropt3-deterministic-trace-harness-v1",
+      "input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+      "output": {
+        "operation": "identity_trace_harness",
+        "normalized_value": 326.75,
+        "normalized_unit": "K"
+      },
+      "output_sha256": "32a902be4a1944a04bb1f6ce6c0de1684e1120e40f0dc3263e8d62c2bfdbe6a6",
+      "parameters": {
+        "mode": "historical_replay",
+        "not_a_predictive_model": true
+      },
+      "temporal_limits": {
+        "mode": "historical_replay",
+        "freshness": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "delivery_delay": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "future_timestamp": {
+          "status": "NOT_APPLICABLE",
+          "reason": "source_timezone_unknown"
+        },
+        "source_order": {
+          "status": "VALIDATED",
+          "basis": "one_based_csv_record_sequence"
+        },
+        "relative_interval_status": "no_predecessor",
+        "large_gap_threshold_seconds": 20.0,
+        "dataset_interval_audit": {
+          "timestamp_parse_invalid_count": 0,
+          "timestamp_duplicate_count": 0,
+          "timestamp_non_monotonic_count": 0,
+          "timestamp_zero_interval_count": 0,
+          "timestamp_incomparable_count": 0,
+          "positive_interval_count": 1516947,
+          "interval_median_seconds": 10.0,
+          "large_gap_count": 351
+        }
+      }
+    },
+    "run_id_consistent": true,
+    "model_version": "metropt3-deterministic-trace-harness-v1",
+    "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+    "output": {
+      "operation": "identity_trace_harness",
+      "normalized_value": 326.75,
+      "normalized_unit": "K"
+    },
+    "input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+    "consumed_input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+    "output_sha256": "32a902be4a1944a04bb1f6ce6c0de1684e1120e40f0dc3263e8d62c2bfdbe6a6",
+    "event_chain_valid": true,
+    "evidence_events": [
+      {
+        "event_id": "05235597-f391-486d-b106-434e72098748",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 0,
+        "event_type": "measurement_received",
+        "payload": {
+          "measurement": {
+            "source_id": "UCI-MetroPT3-AirCompressor",
+            "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+            "quantity": "temperature",
+            "value": 53.60000000000001,
+            "unit": "degC",
+            "observed_at": "2020-02-01 00:00:00",
+            "source_metadata": {
+              "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+              "signal_name": "Oil_temperature",
+              "raw_value": "53.60000000000001",
+              "raw_unit_symbol": "°C",
+              "service_unit_label": "degC",
+              "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+              "csv_filename": "MetroPT3(AirCompressor).csv",
+              "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+              "csv_line_number": 2,
+              "first_unlabelled_field_raw": "0",
+              "raw_timestamp": "2020-02-01 00:00:00",
+              "timestamp_timezone": null,
+              "timestamp_timezone_status": "unknown_not_documented",
+              "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+              "timestamp_is_absolute_instant": false,
+              "execution_mode": "historical_replay",
+              "source_sequence": 1,
+              "relative_interval_seconds": null,
+              "relative_interval_status": "no_predecessor",
+              "large_gap_threshold_seconds": 20.0,
+              "temporal_limits": {
+                "mode": "historical_replay",
+                "freshness": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "delivery_delay": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "future_timestamp": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "source_order": {
+                  "status": "VALIDATED",
+                  "basis": "one_based_csv_record_sequence"
+                },
+                "relative_interval_status": "no_predecessor",
+                "large_gap_threshold_seconds": 20.0,
+                "dataset_interval_audit": {
+                  "timestamp_parse_invalid_count": 0,
+                  "timestamp_duplicate_count": 0,
+                  "timestamp_non_monotonic_count": 0,
+                  "timestamp_zero_interval_count": 0,
+                  "timestamp_incomparable_count": 0,
+                  "positive_interval_count": 1516947,
+                  "interval_median_seconds": 10.0,
+                  "large_gap_count": 351
+                }
+              }
+            },
+            "synthetic": false
+          },
+          "received_at": "2026-12-12T13:02:52.190600+00:00",
+          "synthetic": false,
+          "execution_mode": "historical_replay"
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": null,
+        "event_hash": "fba0a77e2bd47514fc134f3179b8513bd1ff2e7a767dada4908d07a8689c99b8"
+      },
+      {
+        "event_id": "20f6e9dc-a950-4583-993f-b5c0e70e3019",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 1,
+        "event_type": "quality_checks_passed",
+        "payload": {
+          "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+          "source_id": "UCI-MetroPT3-AirCompressor",
+          "quantity": "temperature",
+          "original_value": 53.60000000000001,
+          "original_unit": "degC",
+          "observed_at": "2020-02-01 00:00:00",
+          "raw_timestamp": "2020-02-01 00:00:00",
+          "received_at": "2026-12-12T13:02:52.190600+00:00",
+          "timestamp_timezone": null,
+          "timestamp_timezone_status": "unknown_not_documented",
+          "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+          "timestamp_is_absolute_instant": false,
+          "execution_mode": "historical_replay",
+          "source_sequence": 1,
+          "relative_interval_seconds": null,
+          "relative_interval_status": "no_predecessor",
+          "temporal_limits": {
+            "mode": "historical_replay",
+            "freshness": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "delivery_delay": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "future_timestamp": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "source_order": {
+              "status": "VALIDATED",
+              "basis": "one_based_csv_record_sequence"
+            },
+            "relative_interval_status": "no_predecessor",
+            "large_gap_threshold_seconds": 20.0,
+            "dataset_interval_audit": {
+              "timestamp_parse_invalid_count": 0,
+              "timestamp_duplicate_count": 0,
+              "timestamp_non_monotonic_count": 0,
+              "timestamp_zero_interval_count": 0,
+              "timestamp_incomparable_count": 0,
+              "positive_interval_count": 1516947,
+              "interval_median_seconds": 10.0,
+              "large_gap_count": 351
+            }
+          },
+          "source_metadata": {
+            "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+            "signal_name": "Oil_temperature",
+            "raw_value": "53.60000000000001",
+            "raw_unit_symbol": "°C",
+            "service_unit_label": "degC",
+            "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+            "csv_filename": "MetroPT3(AirCompressor).csv",
+            "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+            "csv_line_number": 2,
+            "first_unlabelled_field_raw": "0",
+            "raw_timestamp": "2020-02-01 00:00:00",
+            "timestamp_timezone": null,
+            "timestamp_timezone_status": "unknown_not_documented",
+            "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+            "timestamp_is_absolute_instant": false,
+            "execution_mode": "historical_replay",
+            "source_sequence": 1,
+            "relative_interval_seconds": null,
+            "relative_interval_status": "no_predecessor",
+            "large_gap_threshold_seconds": 20.0,
+            "temporal_limits": {
+              "mode": "historical_replay",
+              "freshness": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "delivery_delay": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "future_timestamp": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "source_order": {
+                "status": "VALIDATED",
+                "basis": "one_based_csv_record_sequence"
+              },
+              "relative_interval_status": "no_predecessor",
+              "large_gap_threshold_seconds": 20.0,
+              "dataset_interval_audit": {
+                "timestamp_parse_invalid_count": 0,
+                "timestamp_duplicate_count": 0,
+                "timestamp_non_monotonic_count": 0,
+                "timestamp_zero_interval_count": 0,
+                "timestamp_incomparable_count": 0,
+                "positive_interval_count": 1516947,
+                "interval_median_seconds": 10.0,
+                "large_gap_count": 351
+              }
+            }
+          },
+          "synthetic": false,
+          "quality": {
+            "status": "PASS",
+            "checks": [
+              "required_fields",
+              "finite_value",
+              "historical_timestamp_syntax",
+              "timezone_uncertainty_qualified",
+              "source_sequence",
+              "relative_interval",
+              "unit_contract"
+            ],
+            "freshness": "NOT_APPLICABLE",
+            "delivery_delay": "NOT_APPLICABLE",
+            "future_timestamp": "NOT_APPLICABLE"
+          },
+          "transformation": {
+            "id": "degC_to_K_v1",
+            "normalized_value": 326.75,
+            "normalized_unit": "K"
+          }
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "fba0a77e2bd47514fc134f3179b8513bd1ff2e7a767dada4908d07a8689c99b8",
+        "event_hash": "08bfc6e9a07a21b3848a34152d3f6a1357dd8cdf1a66c38a7ad5d7d573be4dfc"
+      },
+      {
+        "event_id": "3a8a3b8f-9a79-469a-b77e-62be3abb7943",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 2,
+        "event_type": "measurement_validated",
+        "payload": {
+          "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+          "source_id": "UCI-MetroPT3-AirCompressor",
+          "quantity": "temperature",
+          "original_value": 53.60000000000001,
+          "original_unit": "degC",
+          "observed_at": "2020-02-01 00:00:00",
+          "raw_timestamp": "2020-02-01 00:00:00",
+          "received_at": "2026-12-12T13:02:52.190600+00:00",
+          "timestamp_timezone": null,
+          "timestamp_timezone_status": "unknown_not_documented",
+          "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+          "timestamp_is_absolute_instant": false,
+          "execution_mode": "historical_replay",
+          "source_sequence": 1,
+          "relative_interval_seconds": null,
+          "relative_interval_status": "no_predecessor",
+          "temporal_limits": {
+            "mode": "historical_replay",
+            "freshness": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "delivery_delay": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "future_timestamp": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "source_order": {
+              "status": "VALIDATED",
+              "basis": "one_based_csv_record_sequence"
+            },
+            "relative_interval_status": "no_predecessor",
+            "large_gap_threshold_seconds": 20.0,
+            "dataset_interval_audit": {
+              "timestamp_parse_invalid_count": 0,
+              "timestamp_duplicate_count": 0,
+              "timestamp_non_monotonic_count": 0,
+              "timestamp_zero_interval_count": 0,
+              "timestamp_incomparable_count": 0,
+              "positive_interval_count": 1516947,
+              "interval_median_seconds": 10.0,
+              "large_gap_count": 351
+            }
+          },
+          "source_metadata": {
+            "dataset": "UCI MetroPT-3, DOI 10.24432/C5VW3R",
+            "signal_name": "Oil_temperature",
+            "raw_value": "53.60000000000001",
+            "raw_unit_symbol": "°C",
+            "service_unit_label": "degC",
+            "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+            "csv_filename": "MetroPT3(AirCompressor).csv",
+            "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+            "csv_line_number": 2,
+            "first_unlabelled_field_raw": "0",
+            "raw_timestamp": "2020-02-01 00:00:00",
+            "timestamp_timezone": null,
+            "timestamp_timezone_status": "unknown_not_documented",
+            "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+            "timestamp_is_absolute_instant": false,
+            "execution_mode": "historical_replay",
+            "source_sequence": 1,
+            "relative_interval_seconds": null,
+            "relative_interval_status": "no_predecessor",
+            "large_gap_threshold_seconds": 20.0,
+            "temporal_limits": {
+              "mode": "historical_replay",
+              "freshness": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "delivery_delay": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "future_timestamp": {
+                "status": "NOT_APPLICABLE",
+                "reason": "source_timezone_unknown"
+              },
+              "source_order": {
+                "status": "VALIDATED",
+                "basis": "one_based_csv_record_sequence"
+              },
+              "relative_interval_status": "no_predecessor",
+              "large_gap_threshold_seconds": 20.0,
+              "dataset_interval_audit": {
+                "timestamp_parse_invalid_count": 0,
+                "timestamp_duplicate_count": 0,
+                "timestamp_non_monotonic_count": 0,
+                "timestamp_zero_interval_count": 0,
+                "timestamp_incomparable_count": 0,
+                "positive_interval_count": 1516947,
+                "interval_median_seconds": 10.0,
+                "large_gap_count": 351
+              }
+            }
+          },
+          "synthetic": false,
+          "quality": {
+            "status": "PASS",
+            "checks": [
+              "required_fields",
+              "finite_value",
+              "historical_timestamp_syntax",
+              "timezone_uncertainty_qualified",
+              "source_sequence",
+              "relative_interval",
+              "unit_contract"
+            ],
+            "freshness": "NOT_APPLICABLE",
+            "delivery_delay": "NOT_APPLICABLE",
+            "future_timestamp": "NOT_APPLICABLE"
+          },
+          "transformation": {
+            "id": "degC_to_K_v1",
+            "normalized_value": 326.75,
+            "normalized_unit": "K"
+          }
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "08bfc6e9a07a21b3848a34152d3f6a1357dd8cdf1a66c38a7ad5d7d573be4dfc",
+        "event_hash": "204012eb6b305584c53b43bafb053d1a90aeb7513821725ed330e19c06d06475"
+      },
+      {
+        "event_id": "d3840ea0-da5c-4cd9-b3af-16a2fe5c9c87",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 3,
+        "event_type": "measurement_normalized",
+        "payload": {
+          "id": "degC_to_K_v1",
+          "normalized_value": 326.75,
+          "normalized_unit": "K"
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "204012eb6b305584c53b43bafb053d1a90aeb7513821725ed330e19c06d06475",
+        "event_hash": "8c938a366a2ee263608d31730781e2d29d9c5e900e3581e1ad1e39e851f82cee"
+      },
+      {
+        "event_id": "06d48300-e102-4b63-8b6a-79df84d958e8",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 4,
+        "event_type": "model_input_transmitted",
+        "payload": {
+          "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+          "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+          "model_version": "metropt3-deterministic-trace-harness-v1",
+          "input": {
+            "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+            "measurement_id": "metropt3:aab991a970e58210:csv-line-2",
+            "source_id": "UCI-MetroPT3-AirCompressor",
+            "quantity": "temperature",
+            "value": 326.75,
+            "unit": "K",
+            "model_version": "metropt3-deterministic-trace-harness-v1",
+            "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+            "parameters": {
+              "mode": "historical_replay",
+              "not_a_predictive_model": true
+            },
+            "execution_mode": "historical_replay",
+            "temporal_context": {
+              "raw_timestamp": "2020-02-01 00:00:00",
+              "timestamp_timezone": null,
+              "timestamp_timezone_status": "unknown_not_documented",
+              "timestamp_interpretation_status": "uninterpreted_civil_time_not_an_absolute_instant",
+              "timestamp_is_absolute_instant": false,
+              "source_sequence": 1,
+              "relative_interval_seconds": null,
+              "relative_interval_status": "no_predecessor",
+              "temporal_limits": {
+                "mode": "historical_replay",
+                "freshness": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "delivery_delay": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "future_timestamp": {
+                  "status": "NOT_APPLICABLE",
+                  "reason": "source_timezone_unknown"
+                },
+                "source_order": {
+                  "status": "VALIDATED",
+                  "basis": "one_based_csv_record_sequence"
+                },
+                "relative_interval_status": "no_predecessor",
+                "large_gap_threshold_seconds": 20.0,
+                "dataset_interval_audit": {
+                  "timestamp_parse_invalid_count": 0,
+                  "timestamp_duplicate_count": 0,
+                  "timestamp_non_monotonic_count": 0,
+                  "timestamp_zero_interval_count": 0,
+                  "timestamp_incomparable_count": 0,
+                  "positive_interval_count": 1516947,
+                  "interval_median_seconds": 10.0,
+                  "large_gap_count": 351
+                }
+              }
+            }
+          },
+          "input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a"
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "8c938a366a2ee263608d31730781e2d29d9c5e900e3581e1ad1e39e851f82cee",
+        "event_hash": "16ae2f12def7add70bbca4ad1cf160a161605126dc967da45e38a4bb3dae2440"
+      },
+      {
+        "event_id": "14518ebe-ef28-42e6-8f33-e1a226865625",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 5,
+        "event_type": "model_input_consumed",
+        "payload": {
+          "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+          "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+          "model_version": "metropt3-deterministic-trace-harness-v1",
+          "transmitted_input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+          "consumed_input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a"
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "16ae2f12def7add70bbca4ad1cf160a161605126dc967da45e38a4bb3dae2440",
+        "event_hash": "0503fd68cbc48bbf72f6a443811317fc04cc0e8a7ae3c83616c94366fe82b8f2"
+      },
+      {
+        "event_id": "51fc49fa-1561-4335-b59d-994d6120dce9",
+        "trace_id": "a7a23ea7-fb9c-4773-a991-983062f8fb35",
+        "owner_id": "metropt3-public-demo",
+        "sequence": 6,
+        "event_type": "model_output_recorded",
+        "payload": {
+          "run_id": "476d9687-93e6-49b8-ad77-0feb455dc807",
+          "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+          "model_version": "metropt3-deterministic-trace-harness-v1",
+          "input_sha256": "93f4700538608bf096f7035134241e3d5bd4991887b625f76fe3283b2805c41a",
+          "output": {
+            "operation": "identity_trace_harness",
+            "normalized_value": 326.75,
+            "normalized_unit": "K"
+          },
+          "output_sha256": "32a902be4a1944a04bb1f6ce6c0de1684e1120e40f0dc3263e8d62c2bfdbe6a6",
+          "parameters": {
+            "mode": "historical_replay",
+            "not_a_predictive_model": true
+          },
+          "temporal_limits": {
+            "mode": "historical_replay",
+            "freshness": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "delivery_delay": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "future_timestamp": {
+              "status": "NOT_APPLICABLE",
+              "reason": "source_timezone_unknown"
+            },
+            "source_order": {
+              "status": "VALIDATED",
+              "basis": "one_based_csv_record_sequence"
+            },
+            "relative_interval_status": "no_predecessor",
+            "large_gap_threshold_seconds": 20.0,
+            "dataset_interval_audit": {
+              "timestamp_parse_invalid_count": 0,
+              "timestamp_duplicate_count": 0,
+              "timestamp_non_monotonic_count": 0,
+              "timestamp_zero_interval_count": 0,
+              "timestamp_incomparable_count": 0,
+              "positive_interval_count": 1516947,
+              "interval_median_seconds": 10.0,
+              "large_gap_count": 351
+            }
+          }
+        },
+        "occurred_at": "2026-12-12T13:02:52.190600+00:00",
+        "previous_event_hash": "0503fd68cbc48bbf72f6a443811317fc04cc0e8a7ae3c83616c94366fe82b8f2",
+        "event_hash": "f1a00f3aae75e0d5a39473a9558b2d69485cc109f917681a2b7cd2cb88931acf"
+      }
+    ],
+    "missing_evidence": [],
+    "inconclusive_reasons": [],
+    "runner_id": "industrial_measurement_traceability.metropt3_deterministic_trace_runner",
+    "runner_id_consistent": true,
+    "temporal_limits": {
+      "mode": "historical_replay",
+      "freshness": {
+        "status": "NOT_APPLICABLE",
+        "reason": "source_timezone_unknown"
+      },
+      "delivery_delay": {
+        "status": "NOT_APPLICABLE",
+        "reason": "source_timezone_unknown"
+      },
+      "future_timestamp": {
+        "status": "NOT_APPLICABLE",
+        "reason": "source_timezone_unknown"
+      },
+      "source_order": {
+        "status": "VALIDATED",
+        "basis": "one_based_csv_record_sequence"
+      },
+      "relative_interval_status": "no_predecessor",
+      "large_gap_threshold_seconds": 20.0,
+      "dataset_interval_audit": {
+        "timestamp_parse_invalid_count": 0,
+        "timestamp_duplicate_count": 0,
+        "timestamp_non_monotonic_count": 0,
+        "timestamp_zero_interval_count": 0,
+        "timestamp_incomparable_count": 0,
+        "positive_interval_count": 1516947,
+        "interval_median_seconds": 10.0,
+        "large_gap_count": 351
+      }
+    }
+  },
+  "receipt_event_chain_reverified": true
+}

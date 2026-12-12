@@ -1,0 +1,34 @@
+test_01_valid_measurement_preserves_raw_and_normalized (test_core.CoreTests.test_01_valid_measurement_preserves_raw_and_normalized) ... ok
+test_02_duplicate_measurement (test_core.CoreTests.test_02_duplicate_measurement) ... ok
+test_03_non_numeric_or_invalid_value (test_core.CoreTests.test_03_non_numeric_or_invalid_value) ... ok
+test_04_unsupported_unit (test_core.CoreTests.test_04_unsupported_unit) ... ok
+test_05_missing_measurement (test_core.CoreTests.test_05_missing_measurement) ... ok
+test_06_stale_and_delayed_measurements (test_core.CoreTests.test_06_stale_and_delayed_measurements) ... ok
+test_07_modified_event_is_detected (test_core.CoreTests.test_07_modified_event_is_detected) ... ok
+test_08_broken_event_chain_is_detected (test_core.CoreTests.test_08_broken_event_chain_is_detected) ... ok
+test_08b_tampered_chain_blocks_execution_before_runner (test_core.CoreTests.test_08b_tampered_chain_blocks_execution_before_runner) ... ok
+test_08c_returned_nested_event_mutation_does_not_change_store (test_core.CoreTests.test_08c_returned_nested_event_mutation_does_not_change_store) ... ok
+test_08d_missing_field_and_reordering_are_invalid (test_core.CoreTests.test_08d_missing_field_and_reordering_are_invalid) ... ok
+test_08e_malformed_and_ambiguous_json_are_rejected (test_core.CoreTests.test_08e_malformed_and_ambiguous_json_are_rejected) ... ok
+test_09_successful_model_execution_and_receipt (test_core.CoreTests.test_09_successful_model_execution_and_receipt) ... ok
+test_10_model_execution_failure (test_core.CoreTests.test_10_model_execution_failure) ... ok
+test_11_declared_and_consumed_inputs_mismatch (test_core.CoreTests.test_11_declared_and_consumed_inputs_mismatch) ... ok
+test_11b_model_version_change_is_blocked (test_core.CoreTests.test_11b_model_version_change_is_blocked) ... ok
+test_11c_output_evidence_mismatch_is_inconclusive (test_core.CoreTests.test_11c_output_evidence_mismatch_is_inconclusive) ... ok
+test_11d_output_digest_tampering_is_inconclusive (test_core.CoreTests.test_11d_output_digest_tampering_is_inconclusive) ... ok
+test_11e_malformed_output_is_reported_as_inconclusive (test_core.CoreTests.test_11e_malformed_output_is_reported_as_inconclusive) ... ok
+test_11f_unhashable_run_ids_are_reported_as_inconclusive (test_core.CoreTests.test_11f_unhashable_run_ids_are_reported_as_inconclusive) ... ok
+test_11g_verified_run_is_not_marked_inconclusive_by_later_block (test_core.CoreTests.test_11g_verified_run_is_not_marked_inconclusive_by_later_block) ... ok
+test_12_receipt_replays_and_verifies (test_core.CoreTests.test_12_receipt_replays_and_verifies) ... ok
+test_canonicalization_is_deterministic_and_sha256_is_stable (test_core.CoreTests.test_canonicalization_is_deterministic_and_sha256_is_stable) ... ok
+test_cross_owner_cannot_read_receipt (test_core.CoreTests.test_cross_owner_cannot_read_receipt) ... ok
+test_cross_owner_duplicate_does_not_disclose_existing_trace_id (test_core.CoreTests.test_cross_owner_duplicate_does_not_disclose_existing_trace_id) ... ok
+test_invalid_timestamp_is_rejected_and_runner_is_not_called (test_core.CoreTests.test_invalid_timestamp_is_rejected_and_runner_is_not_called) ... ok
+test_timestamp_with_explicit_offset_is_normalized_to_utc_and_raw_value_preserved (test_core.CoreTests.test_timestamp_with_explicit_offset_is_normalized_to_utc_and_raw_value_preserved) ... ok
+test_timestamp_with_explicit_utc_is_accepted_and_raw_value_preserved (test_core.CoreTests.test_timestamp_with_explicit_utc_is_accepted_and_raw_value_preserved) ... ok
+test_timestamp_without_timezone_is_rejected_and_runner_is_not_called (test_core.CoreTests.test_timestamp_without_timezone_is_rejected_and_runner_is_not_called) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 0.025s
+
+OK

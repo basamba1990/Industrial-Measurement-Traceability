@@ -1,0 +1,33 @@
+{
+  "archive_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+  "archive_size_bytes": 218381995,
+  "csv_sha256": "db30ccb4ea402e3c8bf2c99db06e288d4f2a772f6928f9dbe26a920d69793e24",
+  "row_count": 1516948,
+  "columns": [
+    "",
+    "timestamp",
+    "TP2",
+    "TP3",
+    "H1",
+    "DV_pressure",
+    "Reservoirs",
+    "Oil_temperature",
+    "Motor_current",
+    "COMP",
+    "DV_eletric",
+    "Towers",
+    "MPG",
+    "LPS",
+    "Pressure_switch",
+    "Oil_level",
+    "Caudal_impulses"
+  ],
+  "missing_values_total": 0,
+  "timestamp_timezone_aware_count": 0,
+  "timestamp_timezone_naive_count": 1516948,
+  "interval_median_seconds": 10.0,
+  "median_frequency_hz": 0.1,
+  "demo_attempt_status": "VERIFIED_SOFTWARE_TRACE",
+  "receipt_event_chain_reverified": true,
+  "output_dir": "/home/ubuntu/imt-metropt3-review/results/run-006"
+}

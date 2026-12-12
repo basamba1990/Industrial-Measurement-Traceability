@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -36,3 +36,6 @@ class TraceReceipt:
     evidence_events: tuple[dict[str, Any], ...]
     missing_evidence: tuple[str, ...]
     inconclusive_reasons: tuple[str, ...]
+    runner_id: str | None = None
+    runner_id_consistent: bool = False
+    temporal_limits: dict[str, Any] = field(default_factory=dict)

@@ -1,0 +1,18 @@
+test_persisted_real_receipt_reloads_and_verifies (test_metropt3_adapter.RealMetroPT3ArtifactTests.test_persisted_real_receipt_reloads_and_verifies) ... ok
+test_real_dataset_schema_sample_and_hash (test_metropt3_adapter.RealMetroPT3ArtifactTests.test_real_dataset_schema_sample_and_hash) ... ok
+test_real_measurement_produces_a_verified_historical_trace_receipt (test_metropt3_adapter.RealMetroPT3ArtifactTests.test_real_measurement_produces_a_verified_historical_trace_receipt) ... ok
+test_real_selection_is_reproducible (test_metropt3_adapter.RealMetroPT3ArtifactTests.test_real_selection_is_reproducible) ... ok
+test_csv_rows_with_extra_fields_are_detected (test_metropt3_adapter.SyntheticCsvFixtureTests.test_csv_rows_with_extra_fields_are_detected) ... ok
+test_deterministic_selection_preserves_raw_value_and_naive_time (test_metropt3_adapter.SyntheticCsvFixtureTests.test_deterministic_selection_preserves_raw_value_and_naive_time) ... ok
+test_duplicate_zero_and_non_monotonic_intervals_are_distinct (test_metropt3_adapter.SyntheticCsvFixtureTests.test_duplicate_zero_and_non_monotonic_intervals_are_distinct) ... ok
+test_incomplete_schema_is_rejected (test_metropt3_adapter.SyntheticCsvFixtureTests.test_incomplete_schema_is_rejected) ... ok
+test_missing_and_non_numeric_values_are_counted (test_metropt3_adapter.SyntheticCsvFixtureTests.test_missing_and_non_numeric_values_are_counted) ... ok
+test_schema_and_numeric_types_are_counted (test_metropt3_adapter.SyntheticCsvFixtureTests.test_schema_and_numeric_types_are_counted) ... ok
+test_sha256_helper_matches_standard_library (test_metropt3_adapter.SyntheticCsvFixtureTests.test_sha256_helper_matches_standard_library) ... ok
+test_timestamp_parser_does_not_infer_timezone (test_metropt3_adapter.SyntheticCsvFixtureTests.test_timestamp_parser_does_not_infer_timezone) ... ok
+test_weighted_median_uses_both_central_observations (test_metropt3_adapter.SyntheticCsvFixtureTests.test_weighted_median_uses_both_central_observations) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 87.978s
+
+OK

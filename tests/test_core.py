@@ -290,6 +290,42 @@ class CoreTests(unittest.TestCase):
         rejected = self.store.events(other_trace, "other-owner")[-1]["payload"]
         self.assertNotIn("duplicate_of_trace_id", rejected)
 
+    def test_timestamp_with_explicit_utc_is_accepted_and_raw_value_preserved(self):
+        raw = "2026-12-11T12:00:00Z"
+        accepted = self.service.receive(self.measurement(observed_at=raw), self.owner)
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.measurement_received["observed_at"], raw)
+        self.assertEqual(receipt.measurement_validated["observed_at"], "2026-12-11T12:00:00+00:00")
+
+    def test_timestamp_with_explicit_offset_is_normalized_to_utc_and_raw_value_preserved(self):
+        raw = "2026-12-11T14:00:00+02:00"
+        accepted = self.service.receive(self.measurement(observed_at=raw), self.owner)
+        receipt = self.service.receipt(accepted["trace_id"], self.owner)
+        self.assertEqual(receipt.measurement_received["observed_at"], raw)
+        self.assertEqual(receipt.measurement_validated["observed_at"], "2026-12-11T12:00:00+00:00")
+
+    def test_timestamp_without_timezone_is_rejected_and_runner_is_not_called(self):
+        raw = "2020-02-01 00:00:00"
+        with self.assertRaisesRegex(InvalidMeasurement, "must include a timezone"):
+            self.service.receive(self.measurement(observed_at=raw), self.owner)
+        trace_id = next(iter(self.store._events))
+        receipt = self.service.receipt(trace_id, self.owner)
+        self.assertEqual(receipt.status, "REJECTED")
+        self.assertEqual(receipt.measurement_received["observed_at"], raw)
+        self.assertIsNone(receipt.measurement_validated)
+        self.assertTrue(receipt.event_chain_valid)
+        self.assertIsNone(self.runner.last_input)
+
+    def test_invalid_timestamp_is_rejected_and_runner_is_not_called(self):
+        with self.assertRaisesRegex(InvalidMeasurement, "not valid ISO-8601"):
+            self.service.receive(self.measurement(observed_at="not-a-timestamp"), self.owner)
+        trace_id = next(iter(self.store._events))
+        receipt = self.service.receipt(trace_id, self.owner)
+        self.assertEqual(receipt.status, "REJECTED")
+        self.assertEqual(receipt.measurement_received["observed_at"], "not-a-timestamp")
+        self.assertTrue(receipt.event_chain_valid)
+        self.assertIsNone(self.runner.last_input)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
