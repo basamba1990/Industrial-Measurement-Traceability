@@ -1,0 +1,88 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  Activity, AlertTriangle, Archive, ClipboardCheck, Gauge,
+  Menu, Network, ShieldCheck, X,
+} from "lucide-react";
+
+const navigation = [
+  { href: "/dashboard", label: "Vue d’ensemble", icon: Activity },
+  { href: "/measurements", label: "Mesures", icon: Gauge },
+  { href: "/traces", label: "Traçabilité", icon: Network },
+  { href: "/integrity", label: "Intégrité", icon: ShieldCheck },
+  { href: "/executions", label: "Exécutions", icon: ClipboardCheck },
+  { href: "/demos/metropt-3", label: "Démo MetroPT-3", icon: Archive },
+];
+
+export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
+  const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const active = navigation.find((item) =>
+    pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`)),
+  );
+
+  return (
+    <div className="app-shell">
+      <button
+        className={`mobile-nav-backdrop${menuOpen ? " open" : ""}`}
+        aria-label="Fermer le menu"
+        onClick={() => setMenuOpen(false)}
+        tabIndex={menuOpen ? 0 : -1}
+      />
+      <aside className={`sidebar${menuOpen ? " open" : ""}`} aria-label="Navigation principale">
+        <div className="brand">
+          <div className="brand-mark"><Network size={19} strokeWidth={1.8} /></div>
+          <div>
+            <div className="brand-title">Measurement<br />Traceability</div>
+            <span className="brand-subtitle">Evidence workspace</span>
+          </div>
+          <button className="icon-button mobile-menu-button" aria-label="Fermer le menu" onClick={() => setMenuOpen(false)}>
+            <X size={17} />
+          </button>
+        </div>
+        <div className="nav-label">Espace de travail</div>
+        <nav className="nav-list">
+          {navigation.map(({ href, label, icon: Icon }) => {
+            const isActive = active?.href === href;
+            return (
+              <Link
+                key={href}
+                href={href}
+                className={`nav-link${isActive ? " active" : ""}`}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => setMenuOpen(false)}
+              >
+                <Icon size={16} strokeWidth={1.8} />
+                <span>{label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="workspace-chip"><span className="workspace-dot" /> Mode démonstration</div>
+          <span className="workspace-caption">Aucune API métier connectée</span>
+        </div>
+      </aside>
+
+      <div className="main-pane">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="mobile-menu-button" aria-label="Ouvrir le menu" onClick={() => setMenuOpen(true)}>
+              <Menu size={17} />
+            </button>
+            <span className="topbar-crumb">IMT</span>
+            <span className="topbar-divider">/</span>
+            <span className="topbar-product">{active?.label ?? "Vue d’ensemble"}</span>
+          </div>
+          <div className="topbar-right">
+            <span className="topbar-status"><AlertTriangle size={13} /> API non intégrée</span>
+          </div>
+        </header>
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}
