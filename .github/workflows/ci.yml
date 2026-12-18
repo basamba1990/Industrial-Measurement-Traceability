@@ -29,7 +29,7 @@ jobs:
           cache: pip
 
       - name: Install package
-        run: python -m pip install --disable-pip-version-check --no-input -e .
+        run: python -m pip install --disable-pip-version-check --no-input -e '.[test]'
 
       - name: Run complete IMT test suite
         run: python -m unittest discover -s tests -p 'test_*.py' -v

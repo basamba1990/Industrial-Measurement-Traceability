@@ -9,5 +9,8 @@ description = "Contracts and traceability services for industrial measurements"
 requires-python = ">=3.10"
 dependencies = ["fastapi>=0.104.0,<1"]
 
+[project.optional-dependencies]
+test = ["httpx2>=2,<3"]
+
 [tool.setuptools.packages.find]
 include = ["industrial_measurement_traceability*"]
