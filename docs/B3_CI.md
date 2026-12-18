@@ -1,6 +1,6 @@
 # CI B3 — Industrial Measurement Traceability
 
-La CI est configurée pour Python 3.12. Elle installe le dépôt comme distribution (`python -m pip install -e .`) puis lance toute la suite avec `python -m unittest discover -s tests -p 'test_*.py' -v`. Le dépôt n’a pas de dépendance runtime externe pour ces modules; le manifeste `pyproject.toml` rend `industrial-measurement-traceability` installable par QHP sans chemin local vers un autre checkout.
+La CI est configurée pour Python 3.12. Elle installe le dépôt comme distribution (`python -m pip install -e .`) puis lance toute la suite avec `python -m unittest discover -s tests -p 'test_*.py' -v`. Le service HTTP dépend de FastAPI, désormais déclaré dans le manifeste `pyproject.toml`, qui rend `industrial-measurement-traceability` installable par QHP sans chemin local vers un autre checkout.
 
 Les tests de `tests/test_contract_v1.py` valident la canonicalisation, les vecteurs v1 locaux et la validation de l’enveloppe IMT. L’interopérabilité croisée est vérifiée côté QHP : ses tests confrontent l’implémentation Python QHP avec la bibliothèque IMT installée depuis un commit Git immuable et exécutent les vecteurs du contrat commun.
 
