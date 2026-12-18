@@ -5,7 +5,7 @@
  */
 function numberText(value: number): string {
   if (Object.is(value, -0)) return '0'
-  let text = value.toString()
+  const text = value.toString()
   if (!/[eE]/.test(text)) return text
   const [mantissa, exponentText] = text.toLowerCase().split('e')
   const exponent = Number(exponentText)
