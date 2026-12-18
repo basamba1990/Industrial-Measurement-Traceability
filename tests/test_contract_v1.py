@@ -103,5 +103,98 @@ class IMTContractV1Tests(unittest.TestCase):
         self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
 
 
+def envelope() -> dict:
+        measurement = {
+            "measurement_id": "measurement-synthetic-0001",
+            "source_id": "source-synthetic-0001",
+            "quantity": "temperature",
+            "value": 25.0,
+            "unit": "degC",
+            "observed_at": "2026-12-17T22:29:58Z",
+            "received_at": "2026-12-17T22:30:00Z",
+            "source_metadata": {"origin": "synthetic_fixture"},
+        }
+        measurement["data_sha256"] = sha256_v1_hex(measurement)
+        exact_qhp_input = {
+            "trace_id": "trace-synthetic-0001",
+            "measurement_id": measurement["measurement_id"],
+            "source_id": measurement["source_id"],
+            "quantity": "temperature",
+            "value": 298.15,
+            "unit": "K",
+        }
+        output = {"execution_id": "exec-synthetic-0001", "density_kg_m3": 0.0822, "unit": "kg/m3"}
+        return {
+            "contract_version": "lame-trace-envelope.v1",
+            "canonicalization": "lame-json-utf8-sortkeys.v1",
+            "trace_id": "trace-synthetic-0001",
+            "provenance": {
+                "kind": "synthetic",
+                "reference": "unit test synthetic fixture",
+                "instrumentation": {"status": "unavailable", "reason": "no instrument used"},
+                "calibration": {"status": "unavailable", "reason": "not supplied"},
+                "uncertainty": {"status": "unavailable", "reason": "not supplied"},
+            },
+            "measurement": measurement,
+            "validation": {"status": "PASS", "checks": ["synthetic_fixture", "finite_value", "unit_contract"]},
+            "transmission": {
+                "transmission_id": "tx:trace-synthetic-0001",
+                "target": "QHP",
+                "exact_qhp_input": exact_qhp_input,
+                "input_sha256": sha256_v1_hex(exact_qhp_input),
+            },
+            "model_execution": {
+                "model_id": "QHP-PVT-PhysicsEngine-H2-Density",
+                "model_version": "pvt-density-synthetic-v1",
+                "execution_id": "exec-synthetic-0001",
+                "consumed_input_sha256": sha256_v1_hex(exact_qhp_input),
+                "result": output,
+                "result_sha256": sha256_v1_hex(output),
+            },
+            "integrity": {
+                "hash_algorithm": "SHA-256",
+                "hash_scope": "canonical UTF-8 JSON bytes of each named object before its digest field is added",
+            },
+        }
+
+def test_validate_envelope_and_detect_tampering_or_missing_provenance(self):
+        envelope = self.envelope()
+        self.assertIs(validate_envelope(envelope), envelope)
+
+        changed = json.loads(json.dumps(envelope))
+        changed["measurement"]["value"] = 26.0
+        with self.assertRaises(ContractValidationError):
+            validate_envelope(changed)
+
+        missing = json.loads(json.dumps(envelope))
+        del missing["provenance"]["calibration"]
+        with self.assertRaises(ContractValidationError):
+            validate_envelope(missing)
+
+        bad_unit = json.loads(json.dumps(envelope))
+        bad_unit["measurement"]["unit"] = "fahrenheit"
+        with self.assertRaises(ContractValidationError):
+            validate_envelope(bad_unit)
+
+def test_invalid_timezone_or_nonfinite_measurement_is_rejected(self):
+        no_timezone = self.envelope()
+        no_timezone["measurement"]["observed_at"] = "2026-12-17T22:29:58"
+        no_timezone["measurement"]["data_sha256"] = sha256_v1_hex(
+            {key: value for key, value in no_timezone["measurement"].items() if key != "data_sha256"}
+        )
+        with self.assertRaises(ContractValidationError):
+            validate_envelope(no_timezone)
+
+        nonfinite = self.envelope()
+        nonfinite["measurement"]["value"] = math.inf
+        with self.assertRaises((ContractValidationError, ValueError)):
+            validate_envelope(nonfinite)
+
+def test_contract_schema_and_vectors_are_present(self):
+        schema = json.loads((ROOT / "contracts" / "lame-trace-envelope.v1.schema.json").read_text(encoding="utf-8"))
+        vectors = json.loads((ROOT / "contracts" / "lame-trace-envelope.v1.vectors.json").read_text(encoding="utf-8"))
+        self.assertEqual(schema["$id"], "urn:lame:schemas:lame-trace-envelope:v1")
+        self.assertGreaterEqual(len(vectors["cases"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
