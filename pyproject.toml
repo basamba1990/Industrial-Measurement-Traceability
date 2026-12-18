@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "industrial-measurement-traceability"
+version = "0.1.0"
+description = "Contracts and traceability services for industrial measurements"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["industrial_measurement_traceability*"]
