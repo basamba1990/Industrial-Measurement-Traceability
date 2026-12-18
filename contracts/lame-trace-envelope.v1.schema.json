@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lame:schemas:lame-trace-envelope:v1",
+  "title": "lame-trace-envelope.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "canonicalization", "trace_id", "provenance", "measurement", "validation", "transmission", "model_execution", "integrity"],
+  "properties": {
+    "contract_version": {"const": "lame-trace-envelope.v1"},
+    "canonicalization": {
+      "const": "lame-json-utf8-sortkeys.v1",
+      "description": "ASCII object keys sorted lexicographically; UTF-8 strings with Unicode preserved; no insignificant whitespace; finite numbers use shortest-round-trip decimal digits expanded without exponent notation, integral floats normalize to integers, negative zero is zero, and integer-valued numbers must be within the JavaScript safe-integer range. Non-finite values use an explicit sentinel for canonicalization vectors only and are invalid measurements."
+    },
+    "trace_id": {"$ref": "#/$defs/id"},
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "reference", "instrumentation", "calibration", "uncertainty"],
+      "properties": {
+        "kind": {"enum": ["synthetic", "historical", "experimental"]},
+        "reference": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "instrumentation": {"$ref": "#/$defs/availability"},
+        "calibration": {"$ref": "#/$defs/availability"},
+        "uncertainty": {"$ref": "#/$defs/availability"}
+      }
+    },
+    "measurement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["measurement_id", "source_id", "quantity", "value", "unit", "observed_at", "received_at", "source_metadata", "data_sha256"],
+      "properties": {
+        "measurement_id": {"$ref": "#/$defs/id"},
+        "source_id": {"$ref": "#/$defs/id"},
+        "quantity": {"type": "string", "minLength": 1, "maxLength": 128},
+        "value": {"type": "number"},
+        "unit": {"enum": ["K", "degC"]},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "received_at": {"type": "string", "format": "date-time"},
+        "source_metadata": {"type": "object"},
+        "data_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "validation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "checks"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL"]},
+        "checks": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      }
+    },
+    "transmission": {
+      "type": "object", "additionalProperties": false,
+      "required": ["transmission_id", "target", "exact_qhp_input", "input_sha256"],
+      "properties": {
+        "transmission_id": {"$ref": "#/$defs/id"},
+        "target": {"const": "QHP"},
+        "exact_qhp_input": {"type": "object"},
+        "input_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "model_execution": {
+      "type": "object", "additionalProperties": false,
+      "required": ["model_id", "model_version", "execution_id", "consumed_input_sha256", "result", "result_sha256"],
+      "properties": {
+        "model_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "model_version": {"type": "string", "minLength": 1, "maxLength": 256},
+        "execution_id": {"$ref": "#/$defs/id"},
+        "consumed_input_sha256": {"$ref": "#/$defs/sha256"},
+        "result": {"type": "object"},
+        "result_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "integrity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["hash_algorithm", "hash_scope"],
+      "properties": {
+        "hash_algorithm": {"const": "SHA-256"},
+        "hash_scope": {"const": "canonical UTF-8 JSON bytes of each named object before its digest field is added"}
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "availability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "reason"],
+      "properties": {
+        "status": {"enum": ["available", "unavailable"]},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 512}
+      }
+    }
+  }
+}

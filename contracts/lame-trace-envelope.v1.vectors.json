@@ -1,0 +1,73 @@
+{
+  "vector_set": "lame-trace-envelope.v1",
+  "canonicalization": "lame-json-utf8-sortkeys.v1",
+  "canonicalization_profile": {
+    "object_keys": "ASCII only, sorted lexicographically",
+    "strings": "UTF-8, Unicode preserved, no insignificant whitespace",
+    "numbers": "finite shortest-round-trip decimal digits, exponent expanded, integral floats normalized, negative zero is zero",
+    "non_finite_test_values": "encoded as the $non_finite_number sentinel; prohibited in validated measurements"
+  },
+  "cases": [
+    {
+      "case_id": "nested-order-decimal-null-unit-timestamp-utf8",
+      "value": {
+        "z": "é",
+        "a": {
+          "unit": "°C",
+          "observed_at": "2026-12-17T17:00:00+02:00",
+          "nullable": null,
+          "decimal": 0.125
+        }
+      },
+      "expected_canonical_utf8": "{\"a\":{\"decimal\":0.125,\"nullable\":null,\"observed_at\":\"2026-12-17T17:00:00+02:00\",\"unit\":\"°C\"},\"z\":\"é\"}",
+      "expected_sha256": "65d4982fdfb0a9ba7d7b946e86febae1b805d760d9981e3e32a0cc3399e8beb7"
+    },
+    {
+      "case_id": "synthetic-temperature-payload",
+      "value": {
+        "temperature": 298.15,
+        "measurement_id": "synthetic-0001",
+        "unit": "K",
+        "offset": null
+      },
+      "expected_canonical_utf8": "{\"measurement_id\":\"synthetic-0001\",\"offset\":null,\"temperature\":298.15,\"unit\":\"K\"}",
+      "expected_sha256": "47c84d3891513d90c76c21c4d6ceab0d5da8dbe006529ee711c9a0f9e5434649"
+    },
+    {
+      "case_id": "float-integer-exponent-and-negative-zero",
+      "value": {
+        "integer_float": 25.0,
+        "small": 1e-07,
+        "negative_zero": -0.0
+      },
+      "expected_canonical_utf8": "{\"integer_float\":25,\"negative_zero\":0,\"small\":0.0000001}",
+      "expected_sha256": "7bf82ac2e3e702dd31c9dbca13a5ef98724602cb12263420bb2adabed5524993"
+    },
+    {
+      "case_id": "positive-exponent-safe-integer",
+      "value": {
+        "large": 1000000.0
+      },
+      "expected_canonical_utf8": "{\"large\":1000000}",
+      "expected_sha256": "7617cd0a56cd49d4e8f19c0be67128b0fbac3dd81b71ce79267b7949dbbae176"
+    },
+    {
+      "case_id": "nonfinite-nan",
+      "special_value": "nan",
+      "expected_canonical_utf8": "{\"value\":{\"$non_finite_number\":\"nan\"}}",
+      "expected_sha256": "7f462f7b58f7df23c4dabb49c7763c9ce4a69d656f9118087759803be9e3ecca"
+    },
+    {
+      "case_id": "nonfinite-positive-infinity",
+      "special_value": "inf",
+      "expected_canonical_utf8": "{\"value\":{\"$non_finite_number\":\"inf\"}}",
+      "expected_sha256": "dc33332f8de87ee6957b13de4bf2ede02e3b0cfa80df46b47fdd2ca6480024df"
+    },
+    {
+      "case_id": "nonfinite-negative-infinity",
+      "special_value": "-inf",
+      "expected_canonical_utf8": "{\"value\":{\"$non_finite_number\":\"-inf\"}}",
+      "expected_sha256": "4fee079a4000384a62e4aac57ceed13a09536a1ba2b35369b07cfab5a3a13ad2"
+    }
+  ]
+}
