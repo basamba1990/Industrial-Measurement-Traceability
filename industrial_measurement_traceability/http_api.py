@@ -167,12 +167,13 @@ class SQLiteStore:
             self.db.close()
 
     def get(self, idem: str) -> sqlite3.Row | None:
-        return self.db.execute("""SELECT i.idempotency_key AS idem, i.content_hash, i.status,
-            r.trace_id, e.execution_id, rc.receipt_id, i.payload_json AS payload
-            FROM idempotency_records i JOIN execution_requests r ON r.request_id=i.request_id
-            LEFT JOIN executions e ON e.trace_id=r.trace_id
-            LEFT JOIN receipts rc ON rc.trace_id=r.trace_id
-            WHERE i.idempotency_key=? LIMIT 1""", (idem,)).fetchone()
+        with self._lock:
+            return self.db.execute("""SELECT i.idempotency_key AS idem, i.content_hash, i.status,
+                r.trace_id, e.execution_id, rc.receipt_id, i.payload_json AS payload
+                FROM idempotency_records i JOIN execution_requests r ON r.request_id=i.request_id
+                LEFT JOIN executions e ON e.trace_id=r.trace_id
+                LEFT JOIN receipts rc ON rc.trace_id=r.trace_id
+                WHERE i.idempotency_key=? LIMIT 1""", (idem,)).fetchone()
 
     @staticmethod
     def decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -250,39 +251,43 @@ class SQLiteStore:
             db.execute("INSERT INTO receipts VALUES (?, ?, ?, 'COMPLETED', ?, ?, ?, ?)", (receipt_id, trace_id, execution_id, _json(result["receipt"]), sha256_v1_hex(result["receipt"]), head, now))
 
     def events(self, trace_id: str) -> list[dict[str, Any]]:
-        rows = self.db.execute("SELECT event_id, trace_id, sequence, event_type, payload_json, occurred_at, previous_event_hash, event_hash FROM trace_events WHERE trace_id=? ORDER BY sequence", (trace_id,)).fetchall()
+        with self._lock:
+            rows = self.db.execute("SELECT event_id, trace_id, sequence, event_type, payload_json, occurred_at, previous_event_hash, event_hash FROM trace_events WHERE trace_id=? ORDER BY sequence", (trace_id,)).fetchall()
         return [{"event_id": r["event_id"], "trace_id": r["trace_id"], "sequence": r["sequence"],
                  "event_type": r["event_type"], "payload": json.loads(r["payload_json"]),
                  "occurred_at": r["occurred_at"], "previous_event_hash": r["previous_event_hash"], "event_hash": r["event_hash"]} for r in rows]
 
     def measurement(self, trace_id: str) -> dict[str, Any] | None:
-        row = self.db.execute("SELECT trace_id, source_id, measurement_id, raw_json, normalized_json, created_at FROM measurements WHERE trace_id=? OR measurement_id=? ORDER BY CASE WHEN trace_id=? THEN 0 ELSE 1 END LIMIT 1", (trace_id, trace_id, trace_id)).fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT trace_id, source_id, measurement_id, raw_json, normalized_json, created_at FROM measurements WHERE trace_id=? OR measurement_id=? ORDER BY CASE WHEN trace_id=? THEN 0 ELSE 1 END LIMIT 1", (trace_id, trace_id, trace_id)).fetchone()
         if not row: return None
         return {"trace_id": row["trace_id"], "source_id": row["source_id"], "measurement_id": row["measurement_id"], "raw": json.loads(row["raw_json"]), "normalized": json.loads(row["normalized_json"]) if row["normalized_json"] else None, "created_at": row["created_at"]}
 
     def receipt_row(self, receipt_id: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT receipt_id, trace_id, execution_id, status, payload_json, receipt_hash, event_head_hash, created_at FROM receipts WHERE receipt_id=? LIMIT 1", (receipt_id,)).fetchone()
+        with self._lock:
+            return self.db.execute("SELECT receipt_id, trace_id, execution_id, status, payload_json, receipt_hash, event_head_hash, created_at FROM receipts WHERE receipt_id=? LIMIT 1", (receipt_id,)).fetchone()
 
     def verify_receipt(self, receipt_id: str) -> dict[str, Any] | None:
-        row = self.receipt_row(receipt_id)
-        if not row: return None
-        receipt = json.loads(row["payload_json"])
-        events = self.events(row["trace_id"])
-        valid_chain = _verify_stored_events(events)
-        receipt_hash_valid = hmac.compare_digest(sha256_v1_hex(receipt), row["receipt_hash"])
-        head_valid = bool(events and events[-1]["event_hash"] == row["event_head_hash"])
-        try:
-            validate_envelope(receipt)
-            envelope_valid = True
-        except (ContractValidationError, ValueError, TypeError, KeyError):
-            envelope_valid = False
-        valid = valid_chain and receipt_hash_valid and head_valid and envelope_valid
-        return {"receipt_id": receipt_id, "trace_id": row["trace_id"],
-                "status": "VERIFIED_SOFTWARE_TRACE" if valid else "INCONCLUSIVE",
-                "verification_classification": "PARTIALLY_IMPLEMENTED" if valid else "INCONCLUSIVE",
-                "integrity_valid": valid, "event_chain_valid": valid_chain,
-                "receipt_hash_valid": receipt_hash_valid, "event_head_valid": head_valid,
-                "envelope_valid": envelope_valid, "event_count": len(events), "receipt_sha256": sha256_v1_hex(receipt)}
+        with self._lock:
+            row = self.receipt_row(receipt_id)
+            if not row: return None
+            receipt = json.loads(row["payload_json"])
+            events = self.events(row["trace_id"])
+            valid_chain = _verify_stored_events(events)
+            receipt_hash_valid = hmac.compare_digest(sha256_v1_hex(receipt), row["receipt_hash"])
+            head_valid = bool(events and events[-1]["event_hash"] == row["event_head_hash"])
+            try:
+                validate_envelope(receipt)
+                envelope_valid = True
+            except (ContractValidationError, ValueError, TypeError, KeyError):
+                envelope_valid = False
+            valid = valid_chain and receipt_hash_valid and head_valid and envelope_valid
+            return {"receipt_id": receipt_id, "trace_id": row["trace_id"],
+                    "status": "VERIFIED_SOFTWARE_TRACE" if valid else "INCONCLUSIVE",
+                    "verification_classification": "PARTIALLY_IMPLEMENTED" if valid else "INCONCLUSIVE",
+                    "integrity_valid": valid, "event_chain_valid": valid_chain,
+                    "receipt_hash_valid": receipt_hash_valid, "event_head_valid": head_valid,
+                    "envelope_valid": envelope_valid, "event_count": len(events), "receipt_sha256": sha256_v1_hex(receipt)}
 
 
 def _verify_stored_events(events: list[dict[str, Any]]) -> bool:
@@ -376,7 +381,8 @@ class IMTService:
         return None
 
     def _complete_recovered(self, row: sqlite3.Row, response: dict[str, Any]) -> dict[str, Any]:
-        request_row = self.store.db.execute("SELECT request_json FROM execution_requests WHERE idempotency_key=? LIMIT 1", (row["idem"],)).fetchone()
+        with self.store._lock:
+            request_row = self.store.db.execute("SELECT request_json FROM execution_requests WHERE idempotency_key=? LIMIT 1", (row["idem"],)).fetchone()
         request = json.loads(request_row[0])
         try:
             final = self._final_envelope(request, response)
@@ -459,7 +465,8 @@ def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None) 
     @api.get("/api/v1/executions/{execution_id}")
     async def execution(execution_id: str, x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
         service._authenticate(x_api_key)
-        row = store.db.execute("SELECT execution_id, trace_id, status, payload_json, created_at FROM executions WHERE execution_id=? LIMIT 1", (execution_id,)).fetchone()
+        with store._lock:
+            row = store.db.execute("SELECT execution_id, trace_id, status, payload_json, created_at FROM executions WHERE execution_id=? LIMIT 1", (execution_id,)).fetchone()
         if not row: raise HTTPException(404, "execution not found")
         return {"execution_id": row["execution_id"], "trace_id": row["trace_id"], "status": row["status"], "execution": json.loads(row["payload_json"]), "created_at": row["created_at"]}
 

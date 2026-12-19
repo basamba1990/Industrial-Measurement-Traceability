@@ -149,6 +149,8 @@ class DurableStorageTests(unittest.TestCase):
         store.db.execute("CREATE TABLE transaction_lock_probe (value TEXT NOT NULL)")
         first_inside, release_first = threading.Event(), threading.Event()
         second_attempting, second_done = threading.Event(), threading.Event()
+        reader_attempting, reader_done = threading.Event(), threading.Event()
+        reader_result = {}
         outcomes = []
 
         def first_writer():
@@ -173,19 +175,31 @@ class DurableStorageTests(unittest.TestCase):
             finally:
                 second_done.set()
 
+        def concurrent_reader():
+            reader_attempting.set()
+            reader_result["row"] = store.get("not-present")
+            reader_done.set()
+
         first_thread = threading.Thread(target=first_writer)
         second_thread = threading.Thread(target=second_writer)
+        reader_thread = threading.Thread(target=concurrent_reader)
         first_thread.start()
         self.assertTrue(first_inside.wait(2), "first transaction did not start")
         second_thread.start()
         self.assertTrue(second_attempting.wait(2), "second transaction did not attempt to start")
+        reader_thread.start()
+        self.assertTrue(reader_attempting.wait(2), "concurrent read did not attempt to start")
         self.assertFalse(second_done.wait(0.1), "second transaction must wait for the first transaction")
+        self.assertFalse(reader_done.wait(0.1), "concurrent read must wait for the first transaction")
         release_first.set()
         first_thread.join(5)
         second_thread.join(5)
+        reader_thread.join(5)
         self.assertFalse(first_thread.is_alive())
         self.assertFalse(second_thread.is_alive())
+        self.assertFalse(reader_thread.is_alive())
         self.assertEqual(outcomes, ["first committed", "second committed"])
+        self.assertIsNone(reader_result["row"])
         rows = [row[0] for row in store.db.execute("SELECT value FROM transaction_lock_probe ORDER BY value")]
         self.assertEqual(rows, ["first", "second"])
         store.close()
