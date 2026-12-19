@@ -113,6 +113,83 @@ class DurableStorageTests(unittest.TestCase):
         self.assertEqual(qhp.calls, 1)
         store.close()
 
+    def test_duplicate_trace_id_with_new_idempotency_key_returns_409_without_mutation(self):
+        from fastapi.testclient import TestClient
+        from industrial_measurement_traceability.http_api import create_app
+
+        qhp = FakeQHP()
+        with patch.dict("os.environ", {"IMT_API_KEY": "secret"}):
+            api = create_app(qhp, self.db_path)
+        client = TestClient(api, raise_server_exceptions=False)
+        headers = {"X-API-Key": "secret", "Idempotency-Key": "trace-owner"}
+        first_body = measurement()
+        first_body["trace_id"] = "shared-trace"
+        first = client.post("/api/v1/measurements", json=first_body, headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["status"], "COMPLETED")
+
+        second_body = measurement()
+        second_body["trace_id"] = "shared-trace"
+        second_body["measurement"]["measurement_id"] = "different-reading"
+        second_body["measurement"]["value"] = 26.0
+        conflict_headers = {**headers, "Idempotency-Key": "different-owner"}
+        second = client.post("/api/v1/measurements", json=second_body, headers=conflict_headers)
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(second.json()["detail"], {"error": "trace_id_already_claimed"})
+        store = api.state.imt_service.store
+        self.assertEqual(qhp.calls, 1)
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM execution_requests").fetchone()[0], 1)
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM trace_events WHERE trace_id='shared-trace'").fetchone()[0], 2)
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM receipts WHERE trace_id='shared-trace'").fetchone()[0], 1)
+        self.assertEqual(store.verify_receipt(first.json()["receipt_id"])["status"], "VERIFIED_SOFTWARE_TRACE")
+        store.close()
+
+    def test_shared_store_serializes_full_transaction_across_threads(self):
+        store = SQLiteStore(self.db_path)
+        store.db.execute("CREATE TABLE transaction_lock_probe (value TEXT NOT NULL)")
+        first_inside, release_first = threading.Event(), threading.Event()
+        second_attempting, second_done = threading.Event(), threading.Event()
+        outcomes = []
+
+        def first_writer():
+            try:
+                with store.transaction(immediate=True) as db:
+                    db.execute("INSERT INTO transaction_lock_probe VALUES ('first')")
+                    first_inside.set()
+                    if not release_first.wait(3):
+                        raise TimeoutError("first transaction release timed out")
+                outcomes.append("first committed")
+            except Exception as exc:
+                outcomes.append(f"first failed: {exc!r}")
+
+        def second_writer():
+            try:
+                second_attempting.set()
+                with store.transaction(immediate=True) as db:
+                    db.execute("INSERT INTO transaction_lock_probe VALUES ('second')")
+                outcomes.append("second committed")
+            except Exception as exc:
+                outcomes.append(f"second failed: {exc!r}")
+            finally:
+                second_done.set()
+
+        first_thread = threading.Thread(target=first_writer)
+        second_thread = threading.Thread(target=second_writer)
+        first_thread.start()
+        self.assertTrue(first_inside.wait(2), "first transaction did not start")
+        second_thread.start()
+        self.assertTrue(second_attempting.wait(2), "second transaction did not attempt to start")
+        self.assertFalse(second_done.wait(0.1), "second transaction must wait for the first transaction")
+        release_first.set()
+        first_thread.join(5)
+        second_thread.join(5)
+        self.assertFalse(first_thread.is_alive())
+        self.assertFalse(second_thread.is_alive())
+        self.assertEqual(outcomes, ["first committed", "second committed"])
+        rows = [row[0] for row in store.db.execute("SELECT value FROM transaction_lock_probe ORDER BY value")]
+        self.assertEqual(rows, ["first", "second"])
+        store.close()
+
     def test_transactional_claim_prevents_concurrent_duplicate_qhp_call(self):
         release, started = threading.Event(), threading.Event()
         path = self.db_path

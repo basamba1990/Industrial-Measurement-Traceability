@@ -27,6 +27,10 @@ from fastapi.responses import JSONResponse
 from .core.contract_v1 import ContractValidationError, sha256_v1_hex, validate_envelope
 
 
+class TraceIdConflictError(Exception):
+    """Raised when a trace ID is already owned by another idempotency key."""
+
+
 class QHPClient(Protocol):
     def execute(self, envelope: dict[str, Any]) -> dict[str, Any]: ...
 
@@ -92,13 +96,13 @@ class SQLiteStore:
     def transaction(self, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         with self._lock:
             self.db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-        try:
-            yield self.db
-            self.db.execute("COMMIT")
-        except BaseException:
-            if self.db.in_transaction:
-                self.db.execute("ROLLBACK")
-            raise
+            try:
+                yield self.db
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
 
     def migrate(self) -> None:
         with self.transaction(immediate=True) as db:
@@ -182,6 +186,12 @@ class SQLiteStore:
             row = self.get(idem)
             if row:
                 return False, row
+            trace_owner = db.execute(
+                "SELECT idempotency_key FROM execution_requests WHERE trace_id=? LIMIT 1",
+                (trace_id,),
+            ).fetchone()
+            if trace_owner:
+                raise TraceIdConflictError(trace_id)
             db.execute("INSERT INTO execution_requests VALUES (?, ?, ?, ?, 'PROCESSING', ?, ?, ?)",
                        (request_id, trace_id, idem, content_hash, _json(request_envelope), now, now))
             db.execute("INSERT INTO idempotency_records VALUES (?, ?, ?, 'PROCESSING', ?, ?, ?)",
@@ -310,7 +320,10 @@ class IMTService:
         except (ContractValidationError, ValueError, TypeError, KeyError) as exc:
             raise HTTPException(status_code=422, detail={"error": "invalid_b1_envelope", "message": str(exc)}) from exc
         normalized = request_envelope["transmission"]["exact_qhp_input"]
-        owner, row = self.store.claim(idempotency_key, content_hash, trace_id, request_envelope, payload, normalized)
+        try:
+            owner, row = self.store.claim(idempotency_key, content_hash, trace_id, request_envelope, payload, normalized)
+        except TraceIdConflictError as exc:
+            raise HTTPException(status_code=409, detail={"error": "trace_id_already_claimed"}) from exc
         if not hmac.compare_digest(row["content_hash"], content_hash):
             raise HTTPException(status_code=409, detail={"error": "idempotency_key_reused_with_different_content"})
         if not owner:
