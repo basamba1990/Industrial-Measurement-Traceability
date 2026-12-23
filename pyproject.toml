@@ -9,6 +9,9 @@ description = "Contracts and traceability services for industrial measurements"
 requires-python = ">=3.10"
 dependencies = ["fastapi>=0.104.0,<1"]
 
+[project.scripts]
+imt-csv-import = "industrial_measurement_traceability.csv_ingestion.cli:main"
+
 [project.optional-dependencies]
 test = ["httpx2>=2,<3"]
 

@@ -1,0 +1,12 @@
+{
+  "version": "imt-csv-import.v1",
+  "columns": [
+    {"source": "sensor", "target": "source_id"},
+    {"source": "reading", "target": "pressure", "value_type": "number", "unit": "bar"},
+    {"source": "observed_at", "target": "observed_at"}
+  ],
+  "timestamp": {"column": "observed_at"},
+  "delimiter": ",",
+  "encoding": "utf-8",
+  "allow_extra_columns": false
+}

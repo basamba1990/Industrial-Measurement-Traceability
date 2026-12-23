@@ -1,0 +1,64 @@
+{
+  "consumed_input": null,
+  "consumed_input_sha256": null,
+  "event_chain_valid": true,
+  "evidence_events": [
+    {
+      "event_hash": "eca802f9d60919f8322617128a21580158dcfef89d25f884056a21f140cf07f7",
+      "event_id": "aedca8df-11c3-4f9c-9216-af1cd2984eab",
+      "event_type": "csv_import_started",
+      "occurred_at": "2026-12-23T00:21:53.539453Z",
+      "owner_id": "synthetic-csv-owner",
+      "payload": {
+        "contract_version": "imt-csv-import.v1",
+        "source_name": "input.csv",
+        "source_size": 72
+      },
+      "previous_event_hash": null,
+      "sequence": 0,
+      "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a"
+    },
+    {
+      "event_hash": "9319a27471d9161ee406c6a7f9ab19d50956427223d31f0ae6edb3b927e94144",
+      "event_id": "437452bc-55d2-468f-bbf2-cb36b9ef307e",
+      "event_type": "csv_import_completed",
+      "occurred_at": "2026-12-23T00:21:53.539453Z",
+      "owner_id": "synthetic-csv-owner",
+      "payload": {
+        "accepted_count": 1,
+        "contract_version": "imt-csv-import.v1",
+        "row_count": 1,
+        "source_sha256_final": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
+        "source_sha256_initial": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
+        "status": "PASS"
+      },
+      "previous_event_hash": "eca802f9d60919f8322617128a21580158dcfef89d25f884056a21f140cf07f7",
+      "sequence": 1,
+      "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a"
+    }
+  ],
+  "inconclusive_reasons": [],
+  "input_sha256": null,
+  "measurement": {
+    "contract_version": "imt-csv-import.v1",
+    "source_sha256_final": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
+    "source_sha256_initial": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7"
+  },
+  "measurement_received": null,
+  "measurement_rejected": [],
+  "measurement_validated": null,
+  "missing_evidence": [],
+  "model_version": null,
+  "output": null,
+  "output_sha256": null,
+  "recorded_output": null,
+  "run_id": null,
+  "run_id_consistent": false,
+  "runner_id": null,
+  "runner_id_consistent": false,
+  "status": "PASS",
+  "temporal_limits": {},
+  "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a",
+  "transmitted_input": null,
+  "verification_classification": "PARTIALLY_IMPLEMENTED"
+}
