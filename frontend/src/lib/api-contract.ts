@@ -96,11 +96,25 @@ export type IntegrationState =
   | { state: "unavailable"; reason: "no_verified_http_routes"; detail: string }
   | { state: "configured"; baseUrl: string };
 
-export const backendIntegration: IntegrationState = {
-  state: "unavailable",
-  reason: "no_verified_http_routes",
-  detail: "Le dépôt ne définit aucun serveur HTTP ni contrat OpenAPI. Aucun appel réseau n’est émis par cette version.",
-};
+/**
+ * P1 (2026-12-23) : le backend FastAPI `supabase_api.py` expose désormais
+ * des routes réelles, vérifiées de bout en bout contre PostgreSQL/Supabase :
+ * GET /health, POST /api/v1/imports, GET /api/v1/imports,
+ * GET /api/v1/imports/{id}, .../records, .../anomalies, .../report,
+ * .../receipt, POST .../verify. Le client navigateur typé est dans
+ * `@/lib/imt-api` (session Supabase Auth, clé publishable uniquement).
+ * Tant que les variables NEXT_PUBLIC_* ne sont pas définies et que le
+ * backend n'est pas déployé, l'interface reste en mode démonstration.
+ */
+export const backendIntegration: IntegrationState =
+  process.env.NEXT_PUBLIC_IMT_API_URL
+    ? { state: "configured", baseUrl: process.env.NEXT_PUBLIC_IMT_API_URL }
+    : {
+        state: "unavailable",
+        reason: "no_verified_http_routes",
+        detail:
+          "Routes FastAPI P1 définies dans le dépôt, mais backend non configuré côté navigateur (NEXT_PUBLIC_IMT_API_URL absent).",
+      };
 
 export const apiPageMatrix = [
   { page: "Dashboard", contract: "Absent", note: "Aucun endpoint de métriques ou de santé." },
