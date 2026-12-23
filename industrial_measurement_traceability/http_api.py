@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import threading
 import urllib.error
@@ -25,6 +26,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .core.contract_v1 import ContractValidationError, sha256_v1_hex, validate_envelope
+from .interfaces.contracts import IMTStorage
 
 
 class TraceIdConflictError(Exception):
@@ -77,13 +79,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class SQLiteStore:
+class SQLiteStore(IMTStorage):
     """Versioned SQLite repository; old B2 ``traces`` files are migrated in place."""
 
     def __init__(self, path: str) -> None:
         self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False, timeout=30, isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        if path != ":memory:":
+            # Restrict the database before WAL sidecars are created.
+            os.chmod(path, 0o600)
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA busy_timeout = 30000")
         if path != ":memory:":
@@ -175,6 +180,10 @@ class SQLiteStore:
                 LEFT JOIN receipts rc ON rc.trace_id=r.trace_id
                 WHERE i.idempotency_key=? LIMIT 1""", (idem,)).fetchone()
 
+    def request_envelope(self, idem: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT request_json FROM execution_requests WHERE idempotency_key=? LIMIT 1", (idem,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     @staticmethod
     def decode(row: sqlite3.Row) -> dict[str, Any]:
         if "payload" in row.keys():
@@ -263,6 +272,14 @@ class SQLiteStore:
         if not row: return None
         return {"trace_id": row["trace_id"], "source_id": row["source_id"], "measurement_id": row["measurement_id"], "raw": json.loads(row["raw_json"]), "normalized": json.loads(row["normalized_json"]) if row["normalized_json"] else None, "created_at": row["created_at"]}
 
+    def execution(self, execution_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT execution_id, trace_id, status, payload_json, created_at FROM executions WHERE execution_id=? LIMIT 1", (execution_id,)).fetchone()
+        if row is None:
+            return None
+        return {"execution_id": row["execution_id"], "trace_id": row["trace_id"],
+                "status": row["status"], "execution": json.loads(row["payload_json"]),
+                "created_at": row["created_at"]}
+
     def receipt_row(self, receipt_id: str) -> sqlite3.Row | None:
         with self._lock:
             return self.db.execute("SELECT receipt_id, trace_id, execution_id, status, payload_json, receipt_hash, event_head_hash, created_at FROM receipts WHERE receipt_id=? LIMIT 1", (receipt_id,)).fetchone()
@@ -290,6 +307,25 @@ class SQLiteStore:
                     "envelope_valid": envelope_valid, "event_count": len(events), "receipt_sha256": sha256_v1_hex(receipt)}
 
 
+class LazySQLiteStore:
+    """Defer the default on-disk database open until an ASGI request uses it."""
+
+    def __init__(self, path_factory: Any) -> None:
+        self._path_factory = path_factory
+        self._store: SQLiteStore | None = None
+        self._lock = threading.Lock()
+
+    def _get_store(self) -> SQLiteStore:
+        if self._store is None:
+            with self._lock:
+                if self._store is None:
+                    self._store = SQLiteStore(self._path_factory())
+        return self._store
+
+    def __getattr__(self, operation: str) -> Any:
+        return getattr(self._get_store(), operation)
+
+
 def _verify_stored_events(events: list[dict[str, Any]]) -> bool:
     if not events: return False
     previous = None
@@ -306,14 +342,20 @@ def _verify_stored_events(events: list[dict[str, Any]]) -> bool:
 
 
 class IMTService:
-    def __init__(self, qhp: QHPClient, store: SQLiteStore, api_key: str) -> None:
+    def __init__(self, qhp: QHPClient, store: IMTStorage, api_key: str) -> None:
         self.qhp, self.store, self.api_key = qhp, store, api_key
 
     def _authenticate(self, supplied: str | None) -> None:
-        if not supplied or not hmac.compare_digest(supplied, self.api_key):
+        if (not isinstance(supplied, str) or not supplied or not self.api_key
+                or not hmac.compare_digest(supplied, self.api_key)):
             raise HTTPException(status_code=401, detail={"error": "unauthorized"})
 
     def submit(self, payload: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
+        if (not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 128
+                or not re.fullmatch(r"[A-Za-z0-9._:-]+", idempotency_key)):
+            raise HTTPException(status_code=400, detail={"error": "invalid_idempotency_key"})
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=422, detail={"error": "invalid_request"})
         content_hash = sha256_v1_hex(payload)
         existing = self.store.get(idempotency_key)
         if existing:
@@ -323,7 +365,8 @@ class IMTService:
             request_envelope = self._request_envelope(payload, trace_id)
             self._validate_request(request_envelope)
         except (ContractValidationError, ValueError, TypeError, KeyError) as exc:
-            raise HTTPException(status_code=422, detail={"error": "invalid_b1_envelope", "message": str(exc)}) from exc
+            # Do not reflect request content or implementation details in HTTP errors.
+            raise HTTPException(status_code=422, detail={"error": "invalid_request"}) from exc
         normalized = request_envelope["transmission"]["exact_qhp_input"]
         try:
             owner, row = self.store.claim(idempotency_key, content_hash, trace_id, request_envelope, payload, normalized)
@@ -381,9 +424,9 @@ class IMTService:
         return None
 
     def _complete_recovered(self, row: sqlite3.Row, response: dict[str, Any]) -> dict[str, Any]:
-        with self.store._lock:
-            request_row = self.store.db.execute("SELECT request_json FROM execution_requests WHERE idempotency_key=? LIMIT 1", (row["idem"],)).fetchone()
-        request = json.loads(request_row[0])
+        request = self.store.request_envelope(row["idem"])
+        if request is None:
+            return {"trace_id": row["trace_id"], "status": "INCONCLUSIVE", "error": "qhp_recovery_request_missing"}
         try:
             final = self._final_envelope(request, response)
             validate_envelope(final)
@@ -436,10 +479,11 @@ class IMTService:
         return final
 
 
-def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None) -> FastAPI:
+def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None,
+               storage: IMTStorage | None = None) -> FastAPI:
     api_key = os.getenv("IMT_API_KEY", "")
     qhp = qhp_client or HTTPQHPClient(os.getenv("QHP_URL", "http://127.0.0.1:8001"), os.getenv("QHP_API_KEY", ""))
-    store = SQLiteStore(db_path or os.getenv("IMT_DB_PATH", "imt.sqlite3"))
+    store = storage or SQLiteStore(db_path or os.getenv("IMT_DB_PATH", "imt.sqlite3"))
     service = IMTService(qhp, store, api_key)
     api = FastAPI(title="Industrial Measurement Traceability HTTP API")
     api.state.imt_service = service
@@ -450,9 +494,17 @@ def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None) 
     @api.post("/api/v1/measurements")
     async def submit(request: Request, x_api_key: str | None = Header(default=None), idempotency_key: str | None = Header(default=None)) -> JSONResponse:
         service._authenticate(x_api_key)
-        if not idempotency_key or len(idempotency_key) > 128: raise HTTPException(400, "Idempotency-Key is required")
-        body = await request.json()
-        if not isinstance(body, dict): raise HTTPException(422, "JSON object required")
+        if (not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 128
+                or not re.fullmatch(r"[A-Za-z0-9._:-]+", idempotency_key)):
+            raise HTTPException(400, detail={"error": "invalid_idempotency_key"})
+        try:
+            raw_body = await request.body()
+            if len(raw_body) > 1_000_000:
+                raise HTTPException(413, detail={"error": "request_too_large"})
+            body = json.loads(raw_body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise HTTPException(400, detail={"error": "invalid_json"}) from None
+        if not isinstance(body, dict): raise HTTPException(422, detail={"error": "invalid_request"})
         return JSONResponse(service.submit(body, idempotency_key))
 
     @api.get("/api/v1/measurements/{measurement_id}")
@@ -465,10 +517,9 @@ def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None) 
     @api.get("/api/v1/executions/{execution_id}")
     async def execution(execution_id: str, x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
         service._authenticate(x_api_key)
-        with store._lock:
-            row = store.db.execute("SELECT execution_id, trace_id, status, payload_json, created_at FROM executions WHERE execution_id=? LIMIT 1", (execution_id,)).fetchone()
-        if not row: raise HTTPException(404, "execution not found")
-        return {"execution_id": row["execution_id"], "trace_id": row["trace_id"], "status": row["status"], "execution": json.loads(row["payload_json"]), "created_at": row["created_at"]}
+        record = store.execution(execution_id)
+        if record is None: raise HTTPException(404, detail={"error": "not_found"})
+        return record
 
     @api.get("/api/v1/receipts/{receipt_id}")
     async def receipt(receipt_id: str, x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
@@ -487,4 +538,4 @@ def create_app(qhp_client: QHPClient | None = None, db_path: str | None = None) 
     return api
 
 
-app = create_app()
+app = create_app(storage=LazySQLiteStore(lambda: os.getenv("IMT_DB_PATH", "imt.sqlite3")))
