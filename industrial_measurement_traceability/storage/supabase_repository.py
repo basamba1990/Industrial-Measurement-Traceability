@@ -1,0 +1,369 @@
+"""PostgreSQL (Supabase) repository for the IMT P1 ``imt`` schema.
+
+This module implements the same organization-scoped operations as
+:class:`~...memory_repository.MemoryIMTRepository`, with parameterized
+SQL against the schema created by
+``supabase/migrations/20261223000001_imt_foundation.sql``.
+
+Connection discipline:
+- The backend connects with the ``service_role`` connection string
+  (``IMT_SUPABASE_DB_URL`` / ``DATABASE_URL``), which lives only in the
+  server environment. It is never sent to the frontend and never
+  committed to the repository.
+- Even with a privileged connection, every query is explicitly scoped by
+  the server-resolved ``organization_id`` (defense in depth on top of
+  RLS, which protects direct ``authenticated`` access).
+- ``psycopg`` is imported lazily so local P0 tests keep working without
+  the driver installed. Install with ``pip install "psycopg[binary]"``.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Iterator
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, dict) and "isoformat" in dir(value):
+        return value.isoformat()
+    return value
+
+
+class SupabaseIMTRepository:
+    """Organization-scoped PostgreSQL repository over the ``imt`` schema."""
+
+    def __init__(self, database_url: str | None = None, *, schema: str = "imt") -> None:
+        self.database_url = (
+            database_url
+            or os.getenv("IMT_SUPABASE_DB_URL")
+            or os.getenv("DATABASE_URL")
+            or ""
+        )
+        if not self.database_url:
+            raise ValueError(
+                "Supabase database URL is required (IMT_SUPABASE_DB_URL env, server-side only)."
+            )
+        if schema != "imt":
+            raise ValueError("schema must be the validated 'imt' schema")
+        self.schema = schema
+
+    def _connect(self) -> Any:
+        try:
+            import psycopg  # type: ignore[import-not-found]
+        except ImportError as exc:  # pragma: no cover - driver absent locally
+            raise RuntimeError(
+                "psycopg is not installed; run: pip install \"psycopg[binary]\""
+            ) from exc
+        return psycopg.connect(self.database_url)
+
+    @contextmanager
+    def _cursor(self) -> Iterator[Any]:
+        connection = self._connect()
+        try:
+            with connection.cursor() as cursor:
+                yield cursor
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _rows(cursor: Any) -> list[dict[str, Any]]:
+        columns = [d.name for d in cursor.description] if cursor.description else []
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    # -- organizations / profiles -------------------------------------------
+    def organizations_for_user(self, user_id: str) -> list[str]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT organization_id FROM imt.profiles "
+                "WHERE user_id = %s AND is_active = true",
+                (user_id,),
+            )
+            return [str(r["organization_id"]) for r in self._rows(cur)]
+
+    def profile_for_user(self, user_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT id, user_id, organization_id, role, is_active, created_at "
+                "FROM imt.profiles WHERE user_id = %s AND is_active = true LIMIT 1",
+                (user_id,),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def is_member(self, user_id: str, organization_id: str) -> bool:
+        return organization_id in self.organizations_for_user(user_id)
+
+    # -- imports --------------------------------------------------------------
+    def create_import(self, row: dict[str, Any]) -> dict[str, Any]:
+        stored = copy.deepcopy(row)
+        stored.setdefault("id", str(uuid.uuid4()))
+        stored.setdefault("created_at", _now())
+        columns = [
+            "id", "organization_id", "created_by", "trace_id", "status",
+            "result_status", "contract_version", "source_filename",
+            "source_sha256_initial", "source_sha256_final", "source_size_bytes",
+            "row_count", "accepted_count", "rejected_count",
+            "comparison_pass_count", "comparison_fail_count",
+            "comparison_not_applicable_count", "report_sha256", "storage_path",
+            "spec_json", "metadata", "created_at", "completed_at",
+        ]
+        placeholders = ", ".join(["%s"] * len(columns))
+        values = []
+        for col in columns:
+            value = stored.get(col)
+            if col in {"spec_json", "metadata"}:
+                value = json.dumps(value or {})
+            values.append(value)
+        with self._cursor() as cur:
+            cur.execute(
+                f"INSERT INTO imt.imports ({', '.join(columns)}) VALUES ({placeholders})",
+                values,
+            )
+        return stored
+
+    def get_import(self, organization_id: str, import_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.imports WHERE organization_id = %s AND id = %s LIMIT 1",
+                (organization_id, import_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def list_imports(self, organization_id: str) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.imports WHERE organization_id = %s "
+                "ORDER BY created_at DESC",
+                (organization_id,),
+            )
+            return self._rows(cur)
+
+    def update_import(
+        self, organization_id: str, import_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if not fields:
+            return self.get_import(organization_id, import_id)
+        allowed = {
+            "trace_id", "status", "result_status", "source_sha256_initial",
+            "source_sha256_final", "row_count", "accepted_count", "rejected_count",
+            "comparison_pass_count", "comparison_fail_count",
+            "comparison_not_applicable_count", "report_sha256", "storage_path",
+            "metadata", "completed_at",
+        }
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return self.get_import(organization_id, import_id)
+        assignments, values = [], []
+        for key, value in updates.items():
+            if key == "metadata":
+                value = json.dumps(value or {})
+            assignments.append(f"{key} = %s")
+            values.append(value)
+        values.extend([organization_id, import_id])
+        with self._cursor() as cur:
+            cur.execute(
+                f"UPDATE imt.imports SET {', '.join(assignments)} "
+                "WHERE organization_id = %s AND id = %s",
+                values,
+            )
+        return self.get_import(organization_id, import_id)
+
+    # -- child rows -------------------------------------------------------------
+    def _assert_import(self, cur: Any, organization_id: str, import_id: str) -> None:
+        cur.execute(
+            "SELECT 1 FROM imt.imports WHERE organization_id = %s AND id = %s LIMIT 1",
+            (organization_id, import_id),
+        )
+        if not cur.fetchone():
+            raise KeyError("import not found in organization")
+
+    def add_records(self, organization_id: str, import_id: str, records: list[dict[str, Any]]) -> None:
+        if not records:
+            return
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.executemany(
+                "INSERT INTO imt.import_records "
+                "(import_id, organization_id, row_number, raw_json, mapped_json, normalized_json, comparison_json) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (
+                        import_id, organization_id, int(r["row_number"]),
+                        json.dumps(r.get("raw_json") or {}),
+                        json.dumps(r.get("mapped_json") or {}),
+                        json.dumps(r.get("normalized_json") or {}),
+                        json.dumps(r["comparison_json"]) if r.get("comparison_json") is not None else None,
+                    )
+                    for r in records
+                ],
+            )
+
+    def list_records(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.execute(
+                "SELECT * FROM imt.import_records WHERE organization_id = %s AND import_id = %s "
+                "ORDER BY row_number",
+                (organization_id, import_id),
+            )
+            return self._rows(cur)
+
+    def add_anomalies(self, organization_id: str, import_id: str, anomalies: list[dict[str, Any]]) -> None:
+        if not anomalies:
+            return
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.executemany(
+                "INSERT INTO imt.anomalies "
+                "(import_id, organization_id, code, status, row_number, column_name, detail, payload_json) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (
+                        import_id, organization_id, a["code"], a["status"],
+                        a.get("row_number"), a.get("column_name"), a.get("detail", ""),
+                        json.dumps(a.get("payload_json") or {}),
+                    )
+                    for a in anomalies
+                ],
+            )
+
+    def list_anomalies(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.execute(
+                "SELECT * FROM imt.anomalies WHERE organization_id = %s AND import_id = %s "
+                "ORDER BY row_number NULLS FIRST, created_at",
+                (organization_id, import_id),
+            )
+            return self._rows(cur)
+
+    def add_trace_events(self, organization_id: str, import_id: str, events: list[dict[str, Any]]) -> None:
+        if not events:
+            return
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.executemany(
+                "INSERT INTO imt.trace_events "
+                "(import_id, organization_id, trace_id, sequence, event_type, payload_json, occurred_at, previous_event_hash, event_hash) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (
+                        import_id, organization_id, e["trace_id"], int(e["sequence"]),
+                        e["event_type"], json.dumps(e.get("payload_json") or {}),
+                        e["occurred_at"], e.get("previous_event_hash"), e["event_hash"],
+                    )
+                    for e in events
+                ],
+            )
+
+    def list_trace_events(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.execute(
+                "SELECT trace_id, sequence, event_type, payload_json, occurred_at, "
+                "previous_event_hash, event_hash FROM imt.trace_events "
+                "WHERE organization_id = %s AND import_id = %s ORDER BY sequence",
+                (organization_id, import_id),
+            )
+            rows = self._rows(cur)
+            # Align with the P0 kernel event shape for verify_event_chain.
+            return [
+                {
+                    "event_id": str(r.get("id") or uuid.uuid4()),
+                    "trace_id": r["trace_id"],
+                    "owner_id": organization_id,
+                    "sequence": r["sequence"],
+                    "event_type": r["event_type"],
+                    "payload": r["payload_json"],
+                    "occurred_at": (
+                        r["occurred_at"].isoformat().replace("+00:00", "Z")
+                        if hasattr(r["occurred_at"], "isoformat")
+                        else str(r["occurred_at"])
+                    ),
+                    "previous_event_hash": r.get("previous_event_hash"),
+                    "event_hash": r["event_hash"],
+                }
+                for r in rows
+            ]
+
+    def put_receipt(self, organization_id: str, import_id: str, receipt: dict[str, Any]) -> dict[str, Any]:
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.execute(
+                "INSERT INTO imt.trace_receipts "
+                "(import_id, organization_id, trace_id, status, receipt_json, report_json, receipt_hash, event_head_hash, verifiable) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (import_id) DO UPDATE SET "
+                "receipt_json = EXCLUDED.receipt_json, report_json = EXCLUDED.report_json, "
+                "receipt_hash = EXCLUDED.receipt_hash, event_head_hash = EXCLUDED.event_head_hash, "
+                "verifiable = EXCLUDED.verifiable",
+                (
+                    import_id, organization_id, receipt["trace_id"], receipt["status"],
+                    json.dumps(receipt["receipt_json"]),
+                    json.dumps(receipt["report_json"]) if receipt.get("report_json") is not None else None,
+                    receipt["receipt_hash"], receipt.get("event_head_hash"),
+                    bool(receipt.get("verifiable", False)),
+                ),
+            )
+        return receipt
+
+    def get_receipt(self, organization_id: str, import_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            self._assert_import(cur, organization_id, import_id)
+            cur.execute(
+                "SELECT * FROM imt.trace_receipts WHERE organization_id = %s AND import_id = %s LIMIT 1",
+                (organization_id, import_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    # -- idempotency --------------------------------------------------------------
+    def get_idempotency(self, organization_id: str, key: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.idempotency_records "
+                "WHERE organization_id = %s AND idempotency_key = %s LIMIT 1",
+                (organization_id, key),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def claim_idempotency(self, organization_id: str, key: str, content_hash: str) -> tuple[bool, dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "INSERT INTO imt.idempotency_records (organization_id, idempotency_key, content_hash, status) "
+                "VALUES (%s, %s, %s, 'PROCESSING') "
+                "ON CONFLICT (organization_id, idempotency_key) DO NOTHING "
+                "RETURNING organization_id, idempotency_key, content_hash, status, import_id, response_json",
+                (organization_id, key, content_hash),
+            )
+            inserted = cur.fetchone()
+            if inserted:
+                columns = [d.name for d in cur.description]
+                return True, dict(zip(columns, inserted))
+        existing = self.get_idempotency(organization_id, key)
+        assert existing is not None
+        return False, existing
+
+    def complete_idempotency(
+        self, organization_id: str, key: str, import_id: str, response: dict[str, Any]
+    ) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE imt.idempotency_records SET status = 'COMPLETED', import_id = %s, response_json = %s "
+                "WHERE organization_id = %s AND idempotency_key = %s",
+                (import_id, json.dumps(response), organization_id, key),
+            )

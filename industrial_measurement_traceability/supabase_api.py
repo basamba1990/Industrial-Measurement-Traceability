@@ -1,0 +1,686 @@
+"""IMT P1 FastAPI surface for CSV imports backed by Supabase/PostgreSQL.
+
+Security model (enforced here, mirrored by RLS in PostgreSQL):
+- Every route requires a Supabase Auth JWT (``Authorization: Bearer ...``).
+  The JWT is verified through an injected verifier; in production this
+  calls Supabase Auth (``GET /auth/v1/user``) with the anon key, or
+  validates the ES256 signature against the project JWKS. The
+  ``service_role`` key is never accepted from, nor sent to, the client.
+- The organization is resolved server-side from ``imt.profiles`` for the
+  authenticated ``auth.uid()``. ``organization_id`` supplied by the client
+  is ignored for authorization (a client-supplied value that contradicts
+  the server-side profile is rejected, never trusted). ``user_metadata``
+  is never used for authorization.
+- The frontend never writes directly to the ``imt`` tables: all reads and
+  writes go through this backend, which scopes every query by the
+  server-resolved organization.
+- SHA-256 digests are integrity checks only: they are not signatures and
+  do not make evidence immutable.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+import re
+import tempfile
+import uuid
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Protocol
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
+
+from .core.contract_v1 import sha256_v1_hex
+from .csv_ingestion.contracts import ColumnSpec, CsvImportSpec, TimestampSpec
+from .csv_ingestion.service import CsvImportError, CsvIngestionService
+from .storage.memory_repository import MemoryIMTRepository
+
+_IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+class TokenVerifier(Protocol):
+    """Resolve a Supabase Auth access token to an auth user id."""
+
+    def verify(self, token: str) -> str | None:
+        ...
+
+
+class StaticTokenVerifier:
+    """Test/local verifier mapping exact tokens to user ids.
+
+    Production deployments inject a verifier backed by Supabase Auth
+    (JWKS signature validation or ``GET {SUPABASE_URL}/auth/v1/user``).
+    """
+
+    def __init__(self, tokens: dict[str, str]) -> None:
+        self._tokens = dict(tokens)
+
+    def verify(self, token: str) -> str | None:
+        if not isinstance(token, str) or not token:
+            return None
+        for known, user_id in self._tokens.items():
+            if hmac.compare_digest(token, known):
+                return user_id
+        return None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def spec_from_json(raw: dict[str, Any]) -> CsvImportSpec:
+    """Build a CsvImportSpec from a JSON mapping (client-supplied spec)."""
+    if not isinstance(raw, dict):
+        raise CsvImportError("spec must be an object")
+    columns_raw = raw.get("columns")
+    if not isinstance(columns_raw, list) or not columns_raw:
+        raise CsvImportError("spec.columns must be a non-empty array")
+    columns = tuple(
+        ColumnSpec(
+            source=str(c["source"]),
+            target=str(c["target"]),
+            required=bool(c.get("required", True)),
+            value_type=str(c.get("value_type", "string")),
+            unit=c.get("unit"),
+        )
+        for c in columns_raw
+    )
+    ts = raw.get("timestamp") or {}
+    return CsvImportSpec(
+        version=str(raw.get("version", "imt-csv-import.v1")),
+        columns=columns,
+        timestamp=TimestampSpec(
+            column=str(ts.get("column", "")),
+            historical_naive=bool(ts.get("historical_naive", False)),
+            output_format=str(ts.get("output_format", "preserve")),
+        ),
+        delimiter=str(raw.get("delimiter", ",")),
+        encoding=str(raw.get("encoding", "utf-8")),
+        reference_column=raw.get("reference_column"),
+        tolerance=raw.get("tolerance"),
+        allow_extra_columns=bool(raw.get("allow_extra_columns", False)),
+        reference_unit=raw.get("reference_unit"),
+        tolerance_unit=raw.get("tolerance_unit"),
+        max_bytes=raw.get("max_bytes"),
+        max_rows=raw.get("max_rows"),
+    )
+
+
+class SupabaseImportService:
+    """Orchestrates P0 CSV ingestion and persists evidence per organization."""
+
+    def __init__(
+        self,
+        repository: MemoryIMTRepository,
+        verifier: TokenVerifier,
+        *,
+        storage_uploader: Any | None = None,
+    ) -> None:
+        self.repository = repository
+        self.verifier = verifier
+        self.csv_service = CsvIngestionService()
+        # Optional callable (organization_id, import_id, filename, bytes)
+        # -> storage path, used in production to push the source file to
+        # the private `imt-imports` bucket via the service_role key
+        # (server-side only). None disables the upload (local/tests).
+        self.storage_uploader = storage_uploader
+
+    # -- authentication / authorization ------------------------------------
+    def authenticate(self, authorization: str | None) -> str:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail={"error": "unauthorized"})
+        user_id = self.verifier.verify(authorization.removeprefix("Bearer ").strip())
+        if not user_id:
+            raise HTTPException(status_code=401, detail={"error": "unauthorized"})
+        return user_id
+
+    def resolve_organization(self, user_id: str, requested: str | None) -> str:
+        """Server-side organization resolution; never trusts the client."""
+        organizations = self.repository.organizations_for_user(user_id)
+        if not organizations:
+            raise HTTPException(status_code=403, detail={"error": "no_organization_membership"})
+        if requested is not None:
+            if requested not in organizations:
+                raise HTTPException(status_code=403, detail={"error": "organization_not_authorized"})
+            return requested
+        if len(organizations) != 1:
+            raise HTTPException(status_code=400, detail={"error": "organization_id_required"})
+        return organizations[0]
+
+    def _owned_import(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        row = self.repository.get_import(organization_id, import_id)
+        if row is None:
+            # Indistinguishable from "does not exist": no cross-org leakage.
+            raise HTTPException(status_code=404, detail={"error": "import_not_found"})
+        return row
+
+    # -- import --------------------------------------------------------------
+    def create_import(
+        self,
+        *,
+        user_id: str,
+        organization_id: str,
+        filename: str,
+        content: bytes,
+        spec: CsvImportSpec,
+        idempotency_key: str | None,
+    ) -> dict[str, Any]:
+        if len(content) > _MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail={"error": "file_too_large"})
+        content_hash = hashlib.sha256(content).hexdigest()
+
+        if idempotency_key is not None:
+            if not _IDEMPOTENCY_RE.fullmatch(idempotency_key):
+                raise HTTPException(status_code=400, detail={"error": "invalid_idempotency_key"})
+            claimed, existing = self.repository.claim_idempotency(
+                organization_id, idempotency_key, content_hash
+            )
+            if not claimed:
+                if not hmac.compare_digest(existing["content_hash"], content_hash):
+                    raise HTTPException(
+                        status_code=409,
+                        detail={"error": "idempotency_key_reused_with_different_content"},
+                    )
+                if existing["status"] == "COMPLETED" and existing.get("response_json"):
+                    return existing["response_json"]
+                raise HTTPException(status_code=409, detail={"error": "import_in_progress"})
+
+        import_id = str(uuid.uuid4())
+        trace_id = f"csv:{uuid.uuid4()}"
+        import_row: dict[str, Any] = {
+            "id": import_id,
+            "organization_id": organization_id,
+            "created_by": user_id,
+            "trace_id": trace_id,
+            "status": "PROCESSING",
+            "result_status": None,
+            "contract_version": spec.version,
+            "source_filename": filename,
+            "source_sha256_initial": None,
+            "source_sha256_final": None,
+            "source_size_bytes": len(content),
+            "row_count": None,
+            "accepted_count": None,
+            "rejected_count": None,
+            "comparison_pass_count": None,
+            "comparison_fail_count": None,
+            "comparison_not_applicable_count": None,
+            "report_sha256": None,
+            "storage_path": None,
+            "spec_json": asdict(spec),
+            "metadata": {},
+            "created_at": _now(),
+            "updated_at": _now(),
+            "completed_at": None,
+        }
+        self.repository.create_import(import_row)
+
+        storage_path: str | None = None
+        if self.storage_uploader is not None:
+            safe_name = Path(filename).name or "import.csv"
+            storage_path = self.storage_uploader(
+                organization_id, import_id, safe_name, content
+            )
+            self.repository.update_import(
+                organization_id, import_id, {"storage_path": storage_path}
+            )
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="imt-import-") as tmp:
+                csv_path = Path(tmp) / "source.csv"
+                csv_path.write_bytes(content)
+                result = self.csv_service.import_file(
+                    csv_path, spec, owner_id=organization_id
+                )
+        except CsvImportError as exc:
+            self.repository.update_import(
+                organization_id,
+                import_id,
+                {"status": "FAILED", "completed_at": _now(), "metadata": {"error": str(exc)[:200]}},
+            )
+            raise HTTPException(status_code=422, detail={"error": "invalid_import_spec"}) from exc
+
+        report_json_text = self.csv_service.json_report(result)
+        report_json = json.loads(report_json_text)
+        now = _now()
+        self.repository.update_import(
+            organization_id,
+            import_id,
+            {
+                "trace_id": result.receipt.trace_id,
+                "status": "COMPLETED",
+                "result_status": result.status,
+                "source_sha256_initial": result.source_sha256_initial,
+                "source_sha256_final": result.source_sha256_final,
+                "row_count": result.row_count,
+                "accepted_count": result.accepted_count,
+                "rejected_count": result.rejected_count,
+                "comparison_pass_count": result.comparison_pass_count,
+                "comparison_fail_count": result.comparison_fail_count,
+                "comparison_not_applicable_count": result.comparison_not_applicable_count,
+                "report_sha256": result.report_sha256,
+                "metadata": dict(result.metadata),
+                "completed_at": now,
+            },
+        )
+        self.repository.add_records(
+            organization_id,
+            import_id,
+            [
+                {
+                    "row_number": int(record["row"]),
+                    "raw_json": record.get("raw", {}),
+                    "mapped_json": record.get("mapped", {}),
+                    "normalized_json": record.get("normalized", {}),
+                    "comparison_json": record.get("comparison"),
+                }
+                for record in result.records
+            ],
+        )
+        self.repository.add_anomalies(
+            organization_id,
+            import_id,
+            [
+                {
+                    "code": a.code,
+                    "status": a.status,
+                    "row_number": a.row,
+                    "column_name": a.column,
+                    "detail": a.detail,
+                    "payload_json": {},
+                }
+                for a in result.anomalies
+            ],
+        )
+        self.repository.add_trace_events(
+            organization_id,
+            import_id,
+            [
+                {
+                    "event_id": event["event_id"],
+                    "owner_id": event["owner_id"],
+                    "trace_id": event["trace_id"],
+                    "sequence": int(event["sequence"]),
+                    "event_type": event["event_type"],
+                    "payload_json": event["payload"],
+                    "occurred_at": event["occurred_at"],
+                    "previous_event_hash": event.get("previous_event_hash"),
+                    "event_hash": event["event_hash"],
+                }
+                for event in result.receipt.event_chain
+            ],
+        )
+        receipt_hash = sha256_v1_hex(
+            {
+                "trace_id": result.receipt.trace_id,
+                "status": result.status,
+                "report_sha256": result.report_sha256,
+                "source_sha256_initial": result.source_sha256_initial,
+            }
+        )
+        head_hash = (
+            result.receipt.event_chain[-1]["event_hash"]
+            if result.receipt.event_chain
+            else None
+        )
+        self.repository.put_receipt(
+            organization_id,
+            import_id,
+            {
+                "trace_id": result.receipt.trace_id,
+                "status": result.status,
+                "receipt_json": {
+                    "trace_id": result.receipt.trace_id,
+                    "contract_version": result.contract_version,
+                    "status": result.status,
+                    "source_sha256_initial": result.source_sha256_initial,
+                    "source_sha256_final": result.source_sha256_final,
+                    "report_sha256": result.report_sha256,
+                    "row_count": result.row_count,
+                    "accepted_count": result.accepted_count,
+                    "rejected_count": result.rejected_count,
+                },
+                "report_json": report_json,
+                "receipt_hash": receipt_hash,
+                "event_head_hash": head_hash,
+                "verifiable": bool(result.receipt.verify()),
+            },
+        )
+
+        response = {
+            "import_id": import_id,
+            "organization_id": organization_id,
+            "trace_id": result.receipt.trace_id,
+            "status": "COMPLETED",
+            "result_status": result.status,
+            "contract_version": result.contract_version,
+            "source_sha256_initial": result.source_sha256_initial,
+            "source_sha256_final": result.source_sha256_final,
+            "report_sha256": result.report_sha256,
+            "row_count": result.row_count,
+            "accepted_count": result.accepted_count,
+            "rejected_count": result.rejected_count,
+            "comparison_pass_count": result.comparison_pass_count,
+            "comparison_fail_count": result.comparison_fail_count,
+            "comparison_not_applicable_count": result.comparison_not_applicable_count,
+            "storage_path": storage_path,
+            "created_at": now,
+        }
+        if idempotency_key is not None:
+            self.repository.complete_idempotency(
+                organization_id, idempotency_key, import_id, response
+            )
+        return response
+
+    # -- reads -----------------------------------------------------------------
+    def list_imports(self, organization_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "import_id": row["id"],
+                "trace_id": row["trace_id"],
+                "status": row["status"],
+                "result_status": row.get("result_status"),
+                "source_filename": row.get("source_filename"),
+                "source_sha256_initial": row.get("source_sha256_initial"),
+                "report_sha256": row.get("report_sha256"),
+                "row_count": row.get("row_count"),
+                "accepted_count": row.get("accepted_count"),
+                "rejected_count": row.get("rejected_count"),
+                "created_at": row["created_at"],
+                "completed_at": row.get("completed_at"),
+            }
+            for row in self.repository.list_imports(organization_id)
+        ]
+
+    def get_import(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        row = self._owned_import(organization_id, import_id)
+        return {
+            "import_id": row["id"],
+            "organization_id": row["organization_id"],
+            "created_by": row["created_by"],
+            "trace_id": row["trace_id"],
+            "status": row["status"],
+            "result_status": row.get("result_status"),
+            "contract_version": row["contract_version"],
+            "source_filename": row.get("source_filename"),
+            "source_sha256_initial": row.get("source_sha256_initial"),
+            "source_sha256_final": row.get("source_sha256_final"),
+            "source_size_bytes": row.get("source_size_bytes"),
+            "row_count": row.get("row_count"),
+            "accepted_count": row.get("accepted_count"),
+            "rejected_count": row.get("rejected_count"),
+            "comparison_pass_count": row.get("comparison_pass_count"),
+            "comparison_fail_count": row.get("comparison_fail_count"),
+            "comparison_not_applicable_count": row.get("comparison_not_applicable_count"),
+            "report_sha256": row.get("report_sha256"),
+            "storage_path": row.get("storage_path"),
+            "spec_json": row.get("spec_json"),
+            "metadata": row.get("metadata"),
+            "created_at": row["created_at"],
+            "updated_at": row.get("updated_at"),
+            "completed_at": row.get("completed_at"),
+        }
+
+    def list_records(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
+        self._owned_import(organization_id, import_id)
+        return [
+            {
+                "row_number": r["row_number"],
+                "raw": r.get("raw_json"),
+                "mapped": r.get("mapped_json"),
+                "normalized": r.get("normalized_json"),
+                "comparison": r.get("comparison_json"),
+            }
+            for r in self.repository.list_records(organization_id, import_id)
+        ]
+
+    def list_anomalies(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
+        self._owned_import(organization_id, import_id)
+        return [
+            {
+                "code": a["code"],
+                "status": a["status"],
+                "row": a.get("row_number"),
+                "column": a.get("column_name"),
+                "detail": a.get("detail", ""),
+            }
+            for a in self.repository.list_anomalies(organization_id, import_id)
+        ]
+
+    def get_report(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        self._owned_import(organization_id, import_id)
+        receipt = self.repository.get_receipt(organization_id, import_id)
+        if receipt is None or receipt.get("report_json") is None:
+            raise HTTPException(status_code=404, detail={"error": "report_not_found"})
+        return receipt["report_json"]
+
+    def get_receipt(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        self._owned_import(organization_id, import_id)
+        receipt = self.repository.get_receipt(organization_id, import_id)
+        if receipt is None:
+            raise HTTPException(status_code=404, detail={"error": "receipt_not_found"})
+        return {
+            "import_id": import_id,
+            "trace_id": receipt["trace_id"],
+            "status": receipt["status"],
+            "receipt": receipt["receipt_json"],
+            "receipt_sha256": receipt["receipt_hash"],
+            "event_head_hash": receipt.get("event_head_hash"),
+            "verifiable": receipt.get("verifiable", False),
+            "integrity_note": (
+                "SHA-256 digests prove integrity of the stored content only; "
+                "they are not signatures and do not guarantee immutability."
+            ),
+        }
+
+    def verify_import(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        row = self._owned_import(organization_id, import_id)
+        receipt = self.repository.get_receipt(organization_id, import_id)
+        stored_events = self.repository.list_trace_events(organization_id, import_id)
+        # Project stored rows to the exact kernel event shape expected by
+        # verify_event_chain (extra persistence columns must be dropped,
+        # and the original event_id/owner_id must be preserved verbatim
+        # because they are covered by the event hash).
+        events = [
+            {
+                "event_id": e.get("event_id") or e.get("id"),
+                "trace_id": e["trace_id"],
+                "owner_id": e.get("owner_id") or organization_id,
+                "sequence": int(e["sequence"]),
+                "event_type": e["event_type"],
+                "payload": e.get("payload", e.get("payload_json")),
+                "occurred_at": (
+                    e["occurred_at"].isoformat().replace("+00:00", "Z")
+                    if hasattr(e.get("occurred_at"), "isoformat")
+                    else e.get("occurred_at")
+                ),
+                "previous_event_hash": e.get("previous_event_hash"),
+                "event_hash": e["event_hash"],
+            }
+            for e in stored_events
+        ]
+        chain_ok = False
+        if events:
+            from .core.service import verify_event_chain
+
+            chain_ok = verify_event_chain(events)
+        report_valid: bool | None = None
+        if receipt is not None and receipt.get("report_json") is not None:
+            report_valid = bool(
+                CsvIngestionService.verify_report(
+                    json.dumps(receipt["report_json"], ensure_ascii=False, sort_keys=True)
+                ).get("valid")
+            )
+        hashes_consistent = (
+            row.get("source_sha256_initial") is not None
+            and row.get("source_sha256_initial") == row.get("source_sha256_final")
+        )
+        valid = bool(
+            receipt is not None
+            and chain_ok
+            and hashes_consistent
+            and report_valid is True
+            and receipt.get("verifiable", False)
+        )
+        return {
+            "import_id": import_id,
+            "trace_id": row["trace_id"],
+            "status": "VERIFIED" if valid else "INCONCLUSIVE",
+            "verification_classification": "PARTIALLY_IMPLEMENTED" if valid else "INCONCLUSIVE",
+            "event_chain_valid": chain_ok,
+            "report_valid": report_valid,
+            "source_hashes_consistent": hashes_consistent,
+            "receipt_verifiable": bool(receipt and receipt.get("verifiable", False)),
+            "event_count": len(events),
+            "integrity_note": (
+                "SHA-256 verification proves internal consistency only; it is "
+                "not a cryptographic signature or an external anchor."
+            ),
+        }
+
+
+def create_supabase_app(
+    service: SupabaseImportService | None = None,
+    *,
+    repository: MemoryIMTRepository | None = None,
+    verifier: TokenVerifier | None = None,
+) -> FastAPI:
+    """Build the P1 imports API. Inject a PostgreSQL repository/verifier in prod."""
+    if service is None:
+        service = SupabaseImportService(
+            repository or MemoryIMTRepository(),
+            verifier or StaticTokenVerifier({}),
+        )
+    api = FastAPI(title="Industrial Measurement Traceability — P1 Imports API")
+    api.state.imt_import_service = service
+
+    def _context(
+        authorization: str | None, requested_org: str | None
+    ) -> tuple[str, str]:
+        user_id = service.authenticate(authorization)
+        organization_id = service.resolve_organization(user_id, requested_org)
+        return user_id, organization_id
+
+    @api.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "service": "imt-p1-imports"}
+
+    @api.post("/api/v1/imports")
+    async def create_import(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        file: UploadFile | None = File(default=None),
+        spec: str | None = Form(default=None),
+    ) -> JSONResponse:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        content_type = request.headers.get("content-type", "")
+        if file is not None:
+            content = await file.read()
+            filename = file.filename or "import.csv"
+            if spec is None:
+                raise HTTPException(status_code=400, detail={"error": "spec_required"})
+            try:
+                spec_obj = spec_from_json(json.loads(spec))
+            except (json.JSONDecodeError, KeyError, TypeError, CsvImportError) as exc:
+                raise HTTPException(status_code=422, detail={"error": "invalid_import_spec"}) from exc
+        elif "application/json" in content_type:
+            try:
+                body = json.loads(await request.body())
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise HTTPException(status_code=400, detail={"error": "invalid_json"}) from exc
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=422, detail={"error": "invalid_request"})
+            csv_text = body.get("csv")
+            if not isinstance(csv_text, str):
+                raise HTTPException(status_code=400, detail={"error": "csv_required"})
+            content = csv_text.encode("utf-8")
+            filename = str(body.get("filename") or "import.csv")
+            try:
+                spec_obj = spec_from_json(body.get("spec") or {})
+            except (KeyError, TypeError, CsvImportError) as exc:
+                raise HTTPException(status_code=422, detail={"error": "invalid_import_spec"}) from exc
+        else:
+            raise HTTPException(status_code=400, detail={"error": "csv_file_required"})
+        result = service.create_import(
+            user_id=user_id,
+            organization_id=organization_id,
+            filename=filename,
+            content=content,
+            spec=spec_obj,
+            idempotency_key=idempotency_key,
+        )
+        return JSONResponse(result, status_code=201)
+
+    @api.get("/api/v1/imports")
+    async def list_imports(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        items = service.list_imports(organization_id)
+        return {"organization_id": organization_id, "imports": items, "count": len(items)}
+
+    @api.get("/api/v1/imports/{import_id}")
+    async def get_import(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.get_import(organization_id, import_id)
+
+    @api.get("/api/v1/imports/{import_id}/records")
+    async def get_records(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        records = service.list_records(organization_id, import_id)
+        return {"import_id": import_id, "records": records, "count": len(records)}
+
+    @api.get("/api/v1/imports/{import_id}/anomalies")
+    async def get_anomalies(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        anomalies = service.list_anomalies(organization_id, import_id)
+        return {"import_id": import_id, "anomalies": anomalies, "count": len(anomalies)}
+
+    @api.get("/api/v1/imports/{import_id}/report")
+    async def get_report(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.get_report(organization_id, import_id)
+
+    @api.get("/api/v1/imports/{import_id}/receipt")
+    async def get_receipt(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.get_receipt(organization_id, import_id)
+
+    @api.post("/api/v1/imports/{import_id}/verify")
+    async def verify_import(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.verify_import(organization_id, import_id)
+
+    return api
