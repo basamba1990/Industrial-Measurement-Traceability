@@ -69,6 +69,96 @@ class StaticTokenVerifier:
         return None
 
 
+class SupabaseTokenVerifier:
+    """Production verifier: validate the user JWT against Supabase Auth.
+
+    Calls ``GET {supabase_url}/auth/v1/user`` with the project anon/
+    publishable key and the caller's access token. Only a token that
+    Supabase itself resolves to a user id is accepted; ``service_role``
+    tokens presented by a client are rejected (role != authenticated).
+    The anon key here is the public publishable key, never service_role.
+    """
+
+    def __init__(self, supabase_url: str, anon_key: str, *, timeout: float = 10.0) -> None:
+        if not supabase_url or not anon_key:
+            raise ValueError("supabase_url and anon_key are required for JWT verification")
+        self.supabase_url = supabase_url.rstrip("/")
+        self.anon_key = anon_key
+        self.timeout = timeout
+
+    def verify(self, token: str) -> str | None:
+        if not isinstance(token, str) or not token:
+            return None
+        import urllib.error
+        import urllib.request
+
+        request = urllib.request.Request(
+            f"{self.supabase_url}/auth/v1/user",
+            headers={
+                "apikey": self.anon_key,
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                if response.status != 200:
+                    return None
+                payload = json.loads(response.read(1_000_000))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        user_id = payload.get("id")
+        # service_role callers must never be treated as end users.
+        if payload.get("role") not in (None, "authenticated"):
+            return None
+        return str(user_id) if user_id else None
+
+
+def make_storage_uploader(
+    supabase_url: str, service_role_key: str, *, bucket: str = "imt-imports", timeout: float = 30.0
+):
+    """Server-side uploader pushing source CSVs to the private bucket.
+
+    Uses the service_role key **only** on the server. Object path:
+    ``<organization_id>/<import_id>/<filename>`` — the same convention
+    enforced by the Storage RLS policies.
+    """
+    if not supabase_url or not service_role_key:
+        raise ValueError("supabase_url and service_role_key are required (server-side only)")
+    base = supabase_url.rstrip("/")
+
+    def upload(organization_id: str, import_id: str, filename: str, content: bytes) -> str:
+        import urllib.error
+        import urllib.request
+
+        safe_name = Path(filename).name or "import.csv"
+        path = f"{organization_id}/{import_id}/{safe_name}"
+        request = urllib.request.Request(
+            f"{base}/storage/v1/object/{bucket}/{path}",
+            data=content,
+            headers={
+                "apikey": service_role_key,
+                "Authorization": f"Bearer {service_role_key}",
+                "Content-Type": "text/csv",
+                "x-upsert": "true",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                if response.status not in (200, 201):
+                    raise RuntimeError(f"storage upload HTTP {response.status}")
+                response.read()
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("storage upload failed") from exc
+        return path
+
+    return upload
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 

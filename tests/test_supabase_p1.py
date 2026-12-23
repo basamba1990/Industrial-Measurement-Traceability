@@ -189,5 +189,98 @@ class SupabaseP1IsolationTests(unittest.TestCase):
         self.assertTrue(verdict["valid"], verdict)
 
 
+class SupabaseRepositoryEventIdTests(unittest.TestCase):
+    """Regression: kernel event_id must survive a PostgreSQL round-trip.
+
+    imt.trace_events has no event_id column; the repository stores the
+    kernel id inside payload_json under a reserved key and restores it
+    verbatim on read, otherwise verify_event_chain fails after storage.
+    """
+
+    def test_event_id_preserved_through_payload_round_trip(self):
+        from industrial_measurement_traceability.storage.supabase_repository import (
+            SupabaseIMTRepository,
+        )
+
+        repo = SupabaseIMTRepository.__new__(SupabaseIMTRepository)
+        captured: dict[str, object] = {}
+
+        class FakeCursor:
+            description = []
+
+            def execute(self, sql, params=None):
+                captured["sql"] = sql
+                captured["params"] = params
+
+            def executemany(self, sql, rows):
+                captured["rows"] = list(rows)
+
+            def fetchone(self):
+                return (1,)
+
+            def fetchall(self):
+                return []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class FakeConnection:
+            def cursor(self):
+                return FakeCursor()
+
+            def commit(self):
+                pass
+
+            def rollback(self):
+                pass
+
+            def close(self):
+                pass
+
+        repo._connect = lambda: FakeConnection()  # type: ignore[method-assign]
+        events = [
+            {
+                "event_id": "evt-kernel-42",
+                "trace_id": "csv:test",
+                "sequence": 0,
+                "event_type": "IMPORT_RECEIVED",
+                "payload_json": {"filename": "synthetic.csv"},
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "previous_event_hash": None,
+                "event_hash": "a" * 64,
+            }
+        ]
+        repo.add_trace_events("11111111-1111-4111-8111-111111111111", "import-1", events)
+        stored_payload = json.loads(captured["rows"][0][5])
+        self.assertEqual(stored_payload["__imt_event_id"], "evt-kernel-42")
+        self.assertEqual(stored_payload["filename"], "synthetic.csv")
+
+
+class SupabaseTokenVerifierTests(unittest.TestCase):
+    def test_requires_url_and_key(self):
+        from industrial_measurement_traceability.supabase_api import (
+            SupabaseTokenVerifier,
+        )
+
+        with self.assertRaises(ValueError):
+            SupabaseTokenVerifier("", "anon-key")
+        with self.assertRaises(ValueError):
+            SupabaseTokenVerifier("https://example.supabase.co", "")
+
+    def test_empty_token_rejected_without_network(self):
+        from industrial_measurement_traceability.supabase_api import (
+            SupabaseTokenVerifier,
+        )
+
+        verifier = SupabaseTokenVerifier(
+            "https://ugiklcufbucfrjwdvzof.supabase.co", "anon-key"
+        )
+        self.assertIsNone(verifier.verify(""))
+        self.assertIsNone(verifier.verify(None))  # type: ignore[arg-type]
+
+
 if __name__ == "__main__":
     unittest.main()

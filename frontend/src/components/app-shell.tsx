@@ -4,12 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, AlertTriangle, Archive, ClipboardCheck, Gauge,
+  Activity, AlertTriangle, Archive, ClipboardCheck, FileUp, Gauge,
   Menu, Network, ShieldCheck, X,
 } from "lucide-react";
 
 const navigation = [
   { href: "/dashboard", label: "Vue d’ensemble", icon: Activity },
+  { href: "/imports", label: "Imports CSV", icon: FileUp },
   { href: "/measurements", label: "Mesures", icon: Gauge },
   { href: "/traces", label: "Traçabilité", icon: Network },
   { href: "/integrity", label: "Intégrité", icon: ShieldCheck },

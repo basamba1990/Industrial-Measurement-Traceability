@@ -62,7 +62,12 @@ class SupabaseIMTRepository:
             raise RuntimeError(
                 "psycopg is not installed; run: pip install \"psycopg[binary]\""
             ) from exc
-        return psycopg.connect(self.database_url)
+        # Supabase pooler (transaction mode, port 6543) multiplexes physical
+        # connections: server-side prepared statements do not survive across
+        # transactions and raise DuplicatePreparedStatement. Force the
+        # simple/extended-without-prepare path so the repository works both
+        # through the pooler and on a direct (session) connection.
+        return psycopg.connect(self.database_url, prepare_threshold=None)
 
     @contextmanager
     def _cursor(self) -> Iterator[Any]:
@@ -255,6 +260,17 @@ class SupabaseIMTRepository:
             return
         with self._cursor() as cur:
             self._assert_import(cur, organization_id, import_id)
+            def _payload(event: dict[str, Any]) -> str:
+                # The kernel event_id is covered by event_hash but has no
+                # dedicated column in imt.trace_events; preserve it verbatim
+                # inside payload_json (reserved key) so chain verification
+                # after a round-trip through PostgreSQL stays exact.
+                payload = dict(event.get("payload_json") or event.get("payload") or {})
+                kernel_id = event.get("event_id")
+                if kernel_id and "__imt_event_id" not in payload:
+                    payload["__imt_event_id"] = str(kernel_id)
+                return json.dumps(payload)
+
             cur.executemany(
                 "INSERT INTO imt.trace_events "
                 "(import_id, organization_id, trace_id, sequence, event_type, payload_json, occurred_at, previous_event_hash, event_hash) "
@@ -262,7 +278,7 @@ class SupabaseIMTRepository:
                 [
                     (
                         import_id, organization_id, e["trace_id"], int(e["sequence"]),
-                        e["event_type"], json.dumps(e.get("payload_json") or {}),
+                        e["event_type"], _payload(e),
                         e["occurred_at"], e.get("previous_event_hash"), e["event_hash"],
                     )
                     for e in events
@@ -282,12 +298,20 @@ class SupabaseIMTRepository:
             # Align with the P0 kernel event shape for verify_event_chain.
             return [
                 {
-                    "event_id": str(r.get("id") or uuid.uuid4()),
+                    "event_id": (
+                        str((r.get("payload_json") or {}).get("__imt_event_id"))
+                        if (r.get("payload_json") or {}).get("__imt_event_id")
+                        else str(r.get("id") or uuid.uuid4())
+                    ),
                     "trace_id": r["trace_id"],
                     "owner_id": organization_id,
                     "sequence": r["sequence"],
                     "event_type": r["event_type"],
-                    "payload": r["payload_json"],
+                    "payload": {
+                        k: v
+                        for k, v in (r.get("payload_json") or {}).items()
+                        if k != "__imt_event_id"
+                    },
                     "occurred_at": (
                         r["occurred_at"].isoformat().replace("+00:00", "Z")
                         if hasattr(r["occurred_at"], "isoformat")
