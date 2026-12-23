@@ -6,13 +6,14 @@ SQL against the schema created by
 ``supabase/migrations/20261223000001_imt_foundation.sql``.
 
 Connection discipline:
-- The backend connects with the ``service_role`` connection string
-  (``IMT_SUPABASE_DB_URL`` / ``DATABASE_URL``), which lives only in the
-  server environment. It is never sent to the frontend and never
-  committed to the repository.
-- Even with a privileged connection, every query is explicitly scoped by
-  the server-resolved ``organization_id`` (defense in depth on top of
-  RLS, which protects direct ``authenticated`` access).
+- The backend connects with a dedicated server-only PostgreSQL runtime role
+  (``IMT_SUPABASE_DB_URL`` / ``DATABASE_URL``), granted only the table
+  privileges needed by this repository. The deployment guide recommends
+  ``BYPASSRLS`` for this trusted backend role while leaving RLS enabled for
+  authenticated client access; it is never sent to the frontend or committed.
+- Every query is explicitly scoped by the server-resolved
+  ``organization_id`` (defense in depth). The Supabase ``service_role`` API
+  key is separate and used only server-side for the private Storage upload.
 - ``psycopg`` is imported lazily so local P0 tests keep working without
   the driver installed. Install with ``pip install "psycopg[binary]"``.
 """
@@ -68,6 +69,13 @@ class SupabaseIMTRepository:
         # simple/extended-without-prepare path so the repository works both
         # through the pooler and on a direct (session) connection.
         return psycopg.connect(self.database_url, prepare_threshold=None)
+
+    def ping(self) -> None:
+        """Raise when PostgreSQL is not reachable; used by the readiness probe."""
+        with self._cursor() as cur:
+            cur.execute("SELECT 1")
+            if cur.fetchone() != (1,):
+                raise RuntimeError("PostgreSQL readiness check failed")
 
     @contextmanager
     def _cursor(self) -> Iterator[Any]:

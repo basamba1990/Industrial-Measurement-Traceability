@@ -660,6 +660,21 @@ def create_supabase_app(
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "imt-p1-imports"}
 
+    @api.get("/ready")
+    async def ready() -> dict[str, str]:
+        """Readiness probe: return 503 if the configured database is down."""
+        check = getattr(service.repository, "ping", None)
+        if callable(check):
+            try:
+                check()
+            except Exception as exc:
+                # Keep connection strings and database error details out of
+                # public health responses and provider access logs.
+                raise HTTPException(
+                    status_code=503, detail={"error": "database_unavailable"}
+                ) from exc
+        return {"status": "ready", "service": "imt-p1-imports"}
+
     @api.post("/api/v1/imports")
     async def create_import(
         request: Request,
