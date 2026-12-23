@@ -1,0 +1,18 @@
+flowchart LR
+    A[Producteur de mesure<br/>entrée fournie par appelant] --> B[Contrat B5 température v1]
+    B --> C{Validation}
+    C -->|échec| X[Erreur explicite<br/>aucune écriture]
+    C -->|succès| D[Normalisation UTC<br/>et Kelvin]
+    D --> E[Provenance v1<br/>instrument certificat incertitude<br/>conditions méthode]
+    E --> F[Empreintes SHA-256<br/>mesure provenance]
+    F --> G[Clé idempotence/rejeu]
+    G --> H[(Stockage B4<br/>SQLite / événements)]
+    H --> I[Flux trace existant<br/>LAME v1 / QHP]
+    I --> J[Reçu et vérification B4]
+
+    S[Fixture synthétique marquée<br/>tests uniquement] -.-> A
+    P[Observation expérimentale<br/>fournie par une source] -.-> A
+    N[Supabase / déploiement<br/>hors périmètre B5] -.-> H
+
+    classDef boundary fill:#fff3cd,stroke:#856404,color:#4d3b00;
+    class N boundary;

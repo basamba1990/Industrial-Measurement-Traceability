@@ -7,6 +7,7 @@ on:
       - master
       - feat/b3-durable-trace-storage
       - feat/b4-postgres-readiness
+      - feat/b5-architecture
   pull_request:
     branches:
       - main
