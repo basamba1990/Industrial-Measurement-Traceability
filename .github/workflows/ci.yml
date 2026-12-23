@@ -8,6 +8,7 @@ on:
       - feat/b3-durable-trace-storage
       - feat/b4-postgres-readiness
       - feat/b5-architecture
+      - feat/p0-csv-hardening
   pull_request:
     branches:
       - main
@@ -32,5 +33,34 @@ jobs:
       - name: Install package
         run: python -m pip install --disable-pip-version-check --no-input -e '.[test]'
 
+      - name: Compile all sources
+        run: python -m compileall -q industrial_measurement_traceability tests scripts contracts
+
       - name: Run complete IMT test suite
         run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Verify synthetic CSV example end to end
+        run: |
+          tmpdir="$(mktemp -d)"
+          imt-csv-import examples/synthetic_csv/input.csv \
+            --spec examples/synthetic_csv/spec.json \
+            --json-report "$tmpdir/report.json" \
+            --markdown-report "$tmpdir/report.md" > "$tmpdir/stdout.json"
+          python - "$tmpdir" <<'PY'
+          import json, os, sys
+          sys.path.insert(0, ".")
+          from industrial_measurement_traceability.csv_ingestion.service import CsvIngestionService
+          tmpdir = sys.argv[1]
+          report = open(os.path.join(tmpdir, "report.json"), encoding="utf-8").read()
+          verdict = CsvIngestionService.verify_report(report)
+          assert verdict["valid"], verdict
+          body = json.loads(report)
+          assert body["status"] == "PASS"
+          assert (body["row_count"], body["accepted_count"], body["rejected_count"]) == (1, 1, 0)
+          delivered = json.load(open("examples/synthetic_csv/report.json", encoding="utf-8"))
+          for doc in (body, delivered):
+              doc["receipt"]["trace_id"] = "TRACE"
+              doc["report_sha256"] = "DIGEST"
+          assert body == delivered, "delivered example is not reproducible"
+          print("synthetic CSV example: reproducible and self-verifiable")
+          PY
