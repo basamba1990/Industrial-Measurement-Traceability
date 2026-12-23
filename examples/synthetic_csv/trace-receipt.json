@@ -4,10 +4,10 @@
   "event_chain_valid": true,
   "evidence_events": [
     {
-      "event_hash": "eca802f9d60919f8322617128a21580158dcfef89d25f884056a21f140cf07f7",
-      "event_id": "aedca8df-11c3-4f9c-9216-af1cd2984eab",
+      "event_hash": "2b2969225a4546abe2cc677d186cac28b9ae0fd97886e43fdcc2a3651403ab0b",
+      "event_id": "16cf4113-8d46-47c7-8f55-0904c03a1400",
       "event_type": "csv_import_started",
-      "occurred_at": "2026-12-23T00:21:53.539453Z",
+      "occurred_at": "2026-12-23T13:16:23.480941Z",
       "owner_id": "synthetic-csv-owner",
       "payload": {
         "contract_version": "imt-csv-import.v1",
@@ -16,31 +16,40 @@
       },
       "previous_event_hash": null,
       "sequence": 0,
-      "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a"
+      "trace_id": "csv:95417da4-bc00-4e68-b995-e80bd44ae104"
     },
     {
-      "event_hash": "9319a27471d9161ee406c6a7f9ab19d50956427223d31f0ae6edb3b927e94144",
-      "event_id": "437452bc-55d2-468f-bbf2-cb36b9ef307e",
+      "event_hash": "73d65a03386a19aa65fb39bdf0c865781d01c3ae34edfaaf357fa485cff56362",
+      "event_id": "f5414c2f-884b-4cea-a2d5-b50a7afd9857",
       "event_type": "csv_import_completed",
-      "occurred_at": "2026-12-23T00:21:53.539453Z",
+      "occurred_at": "2026-12-23T13:16:23.480941Z",
       "owner_id": "synthetic-csv-owner",
       "payload": {
         "accepted_count": 1,
+        "comparison_fail_count": 0,
+        "comparison_not_applicable_count": 0,
+        "comparison_pass_count": 0,
         "contract_version": "imt-csv-import.v1",
+        "rejected_count": 0,
+        "report_sha256": "d5ad7fc2b644b14f0c42fc14a7bb23a1242afd25dc8d2bce892fdc12fd467665",
         "row_count": 1,
         "source_sha256_final": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
         "source_sha256_initial": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
         "status": "PASS"
       },
-      "previous_event_hash": "eca802f9d60919f8322617128a21580158dcfef89d25f884056a21f140cf07f7",
+      "previous_event_hash": "2b2969225a4546abe2cc677d186cac28b9ae0fd97886e43fdcc2a3651403ab0b",
       "sequence": 1,
-      "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a"
+      "trace_id": "csv:95417da4-bc00-4e68-b995-e80bd44ae104"
     }
   ],
   "inconclusive_reasons": [],
   "input_sha256": null,
   "measurement": {
+    "accepted_count": 1,
     "contract_version": "imt-csv-import.v1",
+    "rejected_count": 0,
+    "report_sha256": "d5ad7fc2b644b14f0c42fc14a7bb23a1242afd25dc8d2bce892fdc12fd467665",
+    "row_count": 1,
     "source_sha256_final": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7",
     "source_sha256_initial": "99885054ca97bc93a578ab5033c510c743faa9de18ae83d653c62102cf9fd1f7"
   },
@@ -58,7 +67,7 @@
   "runner_id_consistent": false,
   "status": "PASS",
   "temporal_limits": {},
-  "trace_id": "csv:2498c324-6f96-40df-914d-534a4e61771a",
+  "trace_id": "csv:95417da4-bc00-4e68-b995-e80bd44ae104",
   "transmitted_input": null,
   "verification_classification": "PARTIALLY_IMPLEMENTED"
 }
