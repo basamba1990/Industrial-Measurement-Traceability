@@ -25,7 +25,7 @@ create policy imt_imports_member_select
   using (
     bucket_id = 'imt-imports'
     and (storage.foldername(name))[1] in (
-      select organization_id::text from imt.current_org_ids()
+      select current_org_ids::text from imt.current_org_ids()
     )
   );
 
@@ -36,7 +36,7 @@ create policy imt_imports_member_insert
   with check (
     bucket_id = 'imt-imports'
     and (storage.foldername(name))[1] in (
-      select organization_id::text from imt.current_org_ids()
+      select current_org_ids::text from imt.current_org_ids()
     )
   );
 
@@ -47,13 +47,13 @@ create policy imt_imports_member_update
   using (
     bucket_id = 'imt-imports'
     and (storage.foldername(name))[1] in (
-      select organization_id::text from imt.current_org_ids()
+      select current_org_ids::text from imt.current_org_ids()
     )
   )
   with check (
     bucket_id = 'imt-imports'
     and (storage.foldername(name))[1] in (
-      select organization_id::text from imt.current_org_ids()
+      select current_org_ids::text from imt.current_org_ids()
     )
   );
 
@@ -64,6 +64,6 @@ create policy imt_imports_member_delete
   using (
     bucket_id = 'imt-imports'
     and (storage.foldername(name))[1] in (
-      select organization_id::text from imt.current_org_ids()
+      select current_org_ids::text from imt.current_org_ids()
     )
   );
