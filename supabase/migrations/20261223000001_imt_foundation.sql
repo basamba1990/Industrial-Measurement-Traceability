@@ -12,6 +12,10 @@ grant usage on schema imt to authenticated, service_role;
 
 create extension if not exists pgcrypto;
 
+-- Helper functions below reference imt.profiles, created further down.
+-- Defer SQL body validation until the tables exist (session-local only).
+set check_function_bodies = off;
+
 -- ---------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------
@@ -58,6 +62,8 @@ begin
   return new;
 end;
 $$;
+
+set check_function_bodies = on;
 
 -- ---------------------------------------------------------------------
 -- Organizations and profiles
