@@ -47,6 +47,7 @@ export interface ImtAnomaly {
 }
 
 export type ImtReport = Record<string, unknown>;
+export type ImtReceipt = Record<string, unknown>;
 
 export interface ImtVerifyResult {
   import_id: string;
@@ -56,6 +57,16 @@ export interface ImtVerifyResult {
   source_hashes_consistent: boolean;
   receipt_verifiable: boolean;
   event_count: number;
+}
+
+export interface ImtCreateImportResult {
+  import_id: string;
+  trace_id: string;
+  status: string;
+  result_status?: string | null;
+  row_count?: number | null;
+  accepted_count?: number | null;
+  rejected_count?: number | null;
 }
 
 export interface AuthSession {
@@ -82,15 +93,39 @@ const API_BASE = (process.env.NEXT_PUBLIC_IMT_API_URL ?? "").replace(/\/$/, "");
 export const authConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 export const apiConfigured = Boolean(API_BASE);
 
+export interface BackendHealth {
+  api: "available" | "unavailable" | "not_configured";
+  database: "ready" | "unavailable" | "not_configured";
+}
+
+/** Public health probes contain status only; response bodies are never surfaced to the UI. */
+export async function checkBackendHealth(): Promise<BackendHealth> {
+  if (!apiConfigured) return { api: "not_configured", database: "not_configured" };
+  const probe = async (path: string, expected: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+      if (!response.ok) return false;
+      const body = (await response.json()) as { status?: unknown };
+      return body.status === expected;
+    } catch { return false; }
+  };
+  const [api, database] = await Promise.all([probe("/health", "ok"), probe("/ready", "ready")]);
+  return { api: api ? "available" : "unavailable", database: database ? "ready" : "unavailable" };
+}
+
 const SESSION_KEY = "imt.supabase.session.v1";
 
 export function loadStoredSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
+    const raw = window.sessionStorage.getItem(SESSION_KEY) ?? window.localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AuthSession;
-    if (!parsed.accessToken || !parsed.expiresAt) return null;
+    if (!parsed.accessToken || !parsed.refreshToken || !Number.isFinite(parsed.expiresAt) || !parsed.email) return null;
+    if (!window.sessionStorage.getItem(SESSION_KEY)) {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(parsed));
+      window.localStorage.removeItem(SESSION_KEY);
+    }
     return parsed;
   } catch {
     return null;
@@ -99,8 +134,9 @@ export function loadStoredSession(): AuthSession | null {
 
 export function storeSession(session: AuthSession | null): void {
   if (typeof window === "undefined") return;
-  if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else window.localStorage.removeItem(SESSION_KEY);
+  if (session) window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else window.sessionStorage.removeItem(SESSION_KEY);
+  window.localStorage.removeItem(SESSION_KEY);
 }
 
 type RefreshFlight = { refreshToken: string; promise: Promise<AuthSession | null> };
@@ -155,26 +191,54 @@ export async function restoreSession(session = loadStoredSession()): Promise<Aut
   return renewed;
 }
 
-async function parseError(response: Response): Promise<ImtApiError> {
+type ErrorContext = "auth" | "api";
+
+function normalizeErrorCode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (/^[a-z0-9_]{1,64}$/.test(normalized)) return normalized;
+  const message = normalized.replace(/[.!]+$/g, "").replace(/\s+/g, " ");
+  if (message === "invalid login credentials" || message === "user not found") return "invalid_credentials";
+  if (message === "email not confirmed") return "email_not_confirmed";
+  if (message === "user is banned" || message === "user banned") return "user_banned";
+  if (message === "email rate limit exceeded" || message === "too many requests") return "rate_limit";
+  return null;
+}
+
+async function parseError(response: Response, context: ErrorContext = "api"): Promise<ImtApiError> {
   let code = "unknown_error";
-  let message = `Erreur HTTP ${response.status}`;
+  let safeMessage = `La requête a échoué (HTTP ${response.status}). Réessayez; si le problème persiste, transmettez le code ${response.status} au support.`;
   try {
-    const body = (await response.json()) as { detail?: unknown };
+    const body = (await response.json()) as {
+      detail?: unknown;
+      error?: unknown;
+      error_code?: unknown;
+      code?: unknown;
+      msg?: unknown;
+      message?: unknown;
+      error_description?: unknown;
+    };
     const detail = body?.detail;
-    if (typeof detail === "string") {
-      code = detail;
-      message = detail;
-    } else if (detail && typeof detail === "object") {
-      const d = detail as { error?: string };
-      if (d.error) {
-        code = d.error;
-        message = d.error;
-      }
+    const detailObject = detail && typeof detail === "object" ? detail as { error?: unknown; code?: unknown } : null;
+    const candidates = [
+      body.error_code, body.code, detailObject?.error, detailObject?.code,
+      body.error, detail, body.msg, body.error_description, body.message,
+    ];
+    for (const candidate of candidates) {
+      const normalizedCode = normalizeErrorCode(candidate);
+      if (normalizedCode) { code = normalizedCode; break; }
     }
   } catch {
-    /* réponse non JSON : conserver le message HTTP générique */
+    /* Ne jamais afficher un corps arbitraire qui pourrait contenir des détails internes. */
   }
   const friendly: Record<string, string> = {
+    invalid_credentials: "Adresse courriel ou mot de passe incorrect.",
+    invalid_grant: "Adresse courriel ou mot de passe incorrect.",
+    email_not_confirmed: "Confirmez votre adresse courriel avant de vous connecter.",
+    user_banned: "Ce compte est temporairement indisponible. Contactez un administrateur.",
+    rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
+    over_request_rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
+    over_email_send_rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
     unauthorized: "Session absente ou expirée. Reconnectez-vous.",
     no_organization_membership:
       "Aucune organisation n'est associée à ce compte. Contactez un administrateur.",
@@ -186,9 +250,19 @@ async function parseError(response: Response): Promise<ImtApiError> {
     report_not_found: "Rapport non disponible pour cet import.",
     receipt_not_found: "Reçu de traçabilité non disponible pour cet import.",
     invalid_import_spec: "Spécification CSV invalide ou fichier non conforme.",
+    spec_required: "La spécification d’import est requise avec le fichier CSV.",
+    csv_file_required: "Choisissez un fichier CSV avant de lancer l’import.",
+    csv_required: "Le contenu CSV est requis.",
+    invalid_json: "Le corps envoyé n’est pas un JSON valide.",
+    invalid_request: "La requête ne respecte pas le format attendu par le backend.",
     file_too_large: "Fichier trop volumineux (limite 25 Mio).",
   };
-  return new ImtApiError(response.status, code, friendly[code] ?? message);
+  if (friendly[code]) safeMessage = friendly[code];
+  else if (context === "auth" && response.status === 400) safeMessage = "Connexion refusée (HTTP 400). Vérifiez vos identifiants ou contactez l’administrateur du compte.";
+  else if (response.status === 400) safeMessage = "La requête a été refusée comme invalide (HTTP 400). Vérifiez le fichier et la spécification d’import.";
+  else if (response.status === 422) safeMessage = "Le fichier ou la spécification ne respecte pas le contrat d’import (HTTP 422). Vérifiez les colonnes et les types.";
+  else if (response.status === 503) safeMessage = "Le service est temporairement indisponible. Réessayez plus tard.";
+  return new ImtApiError(response.status, code, safeMessage);
 }
 
 /** Connexion Supabase Auth par mot de passe (clé publishable uniquement). */
@@ -209,7 +283,7 @@ export async function signInWithPassword(
   } catch {
     throw new ImtApiError(0, "network_error", "Réseau injoignable : vérifiez la connexion et l'URL Supabase.");
   }
-  if (!response.ok) throw await parseError(response);
+  if (!response.ok) throw await parseError(response, "auth");
   const body = (await response.json()) as {
     access_token: string;
     refresh_token: string;
@@ -280,6 +354,25 @@ export async function listImports(accessToken: string): Promise<ImtImportSummary
   return data.imports ?? [];
 }
 
+/** Envoie les champs multipart exacts exposés par FastAPI: `file` et `spec`. */
+export function buildImportFormData(file: File, spec: string): FormData {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  form.append("spec", spec);
+  return form;
+}
+
+export async function createImport(
+  accessToken: string,
+  file: File,
+  spec: string,
+): Promise<ImtCreateImportResult> {
+  return apiFetch<ImtCreateImportResult>("/api/v1/imports", accessToken, {
+    method: "POST",
+    body: buildImportFormData(file, spec),
+  });
+}
+
 export async function getImport(accessToken: string, importId: string): Promise<ImtImportDetail> {
   return apiFetch<ImtImportDetail>(`/api/v1/imports/${importId}`, accessToken);
 }
@@ -294,6 +387,10 @@ export async function listAnomalies(accessToken: string, importId: string): Prom
 
 export async function getReport(accessToken: string, importId: string): Promise<ImtReport> {
   return apiFetch<ImtReport>(`/api/v1/imports/${importId}/report`, accessToken);
+}
+
+export async function getReceipt(accessToken: string, importId: string): Promise<ImtReceipt> {
+  return apiFetch<ImtReceipt>(`/api/v1/imports/${importId}/receipt`, accessToken);
 }
 
 export async function verifyImport(accessToken: string, importId: string): Promise<ImtVerifyResult> {

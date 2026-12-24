@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+async function loadApiClient() {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://auth.example.test");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "publishable-test-key");
+  vi.stubEnv("NEXT_PUBLIC_IMT_API_URL", "https://api.example.test");
+  vi.resetModules();
+  return import("@/lib/imt-api");
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.resetModules();
+});
+
+describe("client API IMT", () => {
+  it("traduit l’enveloppe d’erreur Supabase Auth sans afficher le corps brut", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(
+        JSON.stringify({ msg: "Invalid login credentials", message: "internal detail must stay private" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.signInWithPassword("test@example.test", "not-a-real-password")).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_credentials",
+      message: "Adresse courriel ou mot de passe incorrect.",
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://auth.example.test/auth/v1/token?grant_type=password");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      email: "test@example.test",
+      password: "not-a-real-password",
+    });
+  });
+
+  it("convertit une réponse Supabase Auth réussie en session frontend", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(JSON.stringify({
+        access_token: "access-token-test",
+        refresh_token: "refresh-token-test",
+        expires_in: 3600,
+        user: { email: "test@example.test" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    const session = await api.signInWithPassword("test@example.test", "not-a-real-password");
+    expect(session.accessToken).toBe("access-token-test");
+    expect(session.refreshToken).toBe("refresh-token-test");
+    expect(session.email).toBe("test@example.test");
+    expect(session.expiresAt).toBeGreaterThan(Date.now());
+  });
+
+  it("n’expose pas les détails arbitraires d’une erreur backend", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(
+        JSON.stringify({ detail: { error: "unknown_error", database_password: "sensitive-value" } }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+    const file = new File(["sensor,observed_at\ns1,2026-01-01T00:00:00Z"], "sample.csv", { type: "text/csv" });
+
+    let message = "";
+    try {
+      await api.createImport("test-access-token", file, "{}");
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain("HTTP 400");
+    expect(message).not.toContain("sensitive-value");
+    expect(message).not.toContain("database_password");
+  });
+
+  it("envoie le multipart file + spec sans fixer manuellement Content-Type", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(
+        JSON.stringify({ import_id: "import-test", trace_id: "trace-test", status: "queued" }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+    const file = new File(["sensor,observed_at\ns1,2026-01-01T00:00:00Z"], "sample.csv", { type: "text/csv" });
+    const spec = JSON.stringify({ columns: [{ source: "sensor", target: "source_id" }], timestamp: { column: "observed_at" }, delimiter: "," });
+
+    await api.createImport("test-access-token", file, spec);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://api.example.test/api/v1/imports");
+    expect(init?.method).toBe("POST");
+    expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer test-access-token");
+    expect((init?.headers as Record<string, string>)?.["Content-Type"]).toBeUndefined();
+    expect(init?.body).toBeInstanceOf(FormData);
+    expect((init?.body as FormData).get("file")).toBeInstanceOf(File);
+    expect((init?.body as FormData).get("spec")).toBe(spec);
+  });
+
+  it("lit le reçu d’un import avec le jeton d’accès", async () => {
+    const receipt = { import_id: "import-test", receipt_id: "receipt-test" };
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(JSON.stringify(receipt), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.getReceipt("test-access-token", "import-test")).resolves.toEqual(receipt);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://api.example.test/api/v1/imports/import-test/receipt");
+    expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer test-access-token");
+  });
+});

@@ -97,14 +97,10 @@ export type IntegrationState =
   | { state: "configured"; baseUrl: string };
 
 /**
- * P1 (2026-12-23) : le backend FastAPI `supabase_api.py` expose désormais
- * des routes réelles, vérifiées de bout en bout contre PostgreSQL/Supabase :
- * GET /health, POST /api/v1/imports, GET /api/v1/imports,
- * GET /api/v1/imports/{id}, .../records, .../anomalies, .../report,
- * .../receipt, POST .../verify. Le client navigateur typé est dans
- * `@/lib/imt-api` (session Supabase Auth, clé publishable uniquement).
- * Tant que les variables NEXT_PUBLIC_* ne sont pas définies et que le
- * backend n'est pas déployé, l'interface reste en mode démonstration.
+ * P1 exposes FastAPI health/readiness and protected import routes. Their
+ * OpenAPI contract exists; only public probes have been exercised from the
+ * deployed browser in this task. Do not infer an authenticated production
+ * import or end-to-end validation from the route definitions alone.
  */
 export const backendIntegration: IntegrationState =
   process.env.NEXT_PUBLIC_IMT_API_URL
@@ -117,10 +113,11 @@ export const backendIntegration: IntegrationState =
       };
 
 export const apiPageMatrix = [
-  { page: "Dashboard", contract: "Absent", note: "Aucun endpoint de métriques ou de santé." },
-  { page: "Measurements", contract: "Absent", note: "Le noyau accepte une mesure en Python; aucune route de liste/détail." },
-  { page: "Traces", contract: "Absent", note: "Le magasin mémoire lit les événements par trace/propriétaire; aucune API HTTP." },
-  { page: "Integrity", contract: "Absent", note: "Vérification Python locale seulement; aucun endpoint indépendant." },
-  { page: "Executions", contract: "Absent", note: "Méthode de service Python; aucun endpoint d’exécution ou de lecture." },
-  { page: "MetroPT-3", contract: "CLI/artefact seulement", note: "Le reçu run-006 est archivé dans le dépôt; aucun endpoint de rejeu." },
+  { page: "Dashboard", contract: "Health/readiness + imports si authentifié", note: "Pas d’agrégat anomalies, vérifications ou événements; valeurs affichées indisponibles." },
+  { page: "Imports", contract: "P1 FastAPI", note: "Routes protégées pour imports, records, anomalies, report, receipt et verify; parcours de production authentifié non testé sans compte autorisé." },
+  { page: "Measurements", contract: "Absent", note: "Aucune route HTTP de liste/détail de mesures dans le contrat déployé." },
+  { page: "Traces", contract: "Partiel / archive", note: "Import lié aux IDs de trace; aucun registre général d’événements consommé par cette page." },
+  { page: "Integrity", contract: "Vérification par import", note: "La route /verify appartient au flux P1; résultat d’un import de production non testé ici." },
+  { page: "Executions", contract: "Absent", note: "Aucune route HTTP d’exécution ou de lecture consommée par cette vue." },
+  { page: "MetroPT-3", contract: "Archive locale", note: "Le reçu run-006 est historique; pas de route de rejeu live." },
 ] as const;

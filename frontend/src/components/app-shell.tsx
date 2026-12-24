@@ -10,6 +10,7 @@ import {
 import { apiConfigured } from "@/lib/imt-api";
 
 const navigation = [
+  { href: "/", label: "Présentation", icon: Network },
   { href: "/dashboard", label: "Vue d’ensemble", icon: Activity },
   { href: "/imports", label: "Imports CSV", icon: FileUp },
   { href: "/measurements", label: "Mesures", icon: Gauge },

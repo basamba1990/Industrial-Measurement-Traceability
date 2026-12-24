@@ -1,19 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, CheckCircle2, FileUp, Loader2, LogOut, RefreshCw, ShieldCheck,
 } from "lucide-react";
 import {
-  apiConfigured, authConfigured, getImport, getReport, listAnomalies, listImports,
-  loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
-  type AuthSession, type ImtAnomaly, type ImtImportDetail, type ImtImportSummary,
-  type ImtReport, type ImtVerifyResult,
+  apiConfigured, authConfigured, createImport, getImport, getReceipt, getReport, listAnomalies,
+  listImports, loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
+  type AuthSession, type ImtAnomaly, type ImtCreateImportResult, type ImtImportDetail, type ImtReceipt,
+  type ImtImportSummary, type ImtReport, type ImtVerifyResult,
 } from "@/lib/imt-api";
+import { parseCsvPreview, validateImportSpec, type CsvPreview } from "@/lib/csv-preview";
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
   return "Erreur inattendue. Réessayez ou contactez le support.";
+}
+
+function importSpecErrors(raw: string, headers: string[], delimiter: string): string[] {
+  if (!raw.trim()) return ["Ajoutez la spécification de colonnes documentée pour votre fichier."];
+  try { return validateImportSpec(JSON.parse(raw), headers, delimiter); }
+  catch { return ["La spécification n’est pas un JSON valide."]; }
 }
 
 export default function ImportsPage() {
@@ -21,12 +30,22 @@ export default function ImportsPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imports, setImports] = useState<ImtImportSummary[]>([]);
   const [selected, setSelected] = useState<ImtImportDetail | null>(null);
   const [anomalies, setAnomalies] = useState<ImtAnomaly[]>([]);
   const [report, setReport] = useState<ImtReport | null>(null);
+  const [receipt, setReceipt] = useState<ImtReceipt | null>(null);
   const [verify, setVerify] = useState<ImtVerifyResult | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<CsvPreview | null>(null);
+  const [delimiter, setDelimiter] = useState(",");
+  const [spec, setSpec] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [uploadResult, setUploadResult] = useState<ImtCreateImportResult | null>(null);
+  const specIssues = useMemo(() => preview ? importSpecErrors(spec, preview.headers, delimiter) : [], [spec, preview, delimiter]);
 
   useEffect(() => {
     const stored = loadStoredSession();
@@ -44,6 +63,7 @@ export default function ImportsPage() {
 
   const refresh = useCallback(async (token: string) => {
     setError(null);
+    setListLoading(true);
     try {
       setImports(await listImports(token));
     } catch (err) {
@@ -52,7 +72,7 @@ export default function ImportsPage() {
         setSession(null);
       }
       setError(errorText(err));
-    }
+    } finally { setListLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -61,48 +81,88 @@ export default function ImportsPage() {
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError(null);
+    setBusy(true); setError(null);
     try {
       const next = await signInWithPassword(email, password);
-      setPassword("");
-      setSession(next);
+      setPassword(""); setSession(next);
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function chooseFile(selectedFile?: File) {
+    setError(null); setUploadResult(null); setConfirmed(false); setSpec("");
+    if (!selectedFile) { setFile(null); setPreview(null); return; }
+    if (!selectedFile.name.toLowerCase().endsWith(".csv")) {
+      setFile(null); setPreview(null); setError("Sélectionnez un fichier avec l’extension .csv."); return;
+    }
+    if (selectedFile.size > MAX_FILE_BYTES) {
+      setFile(null); setPreview(null); setError("Le fichier dépasse la limite de 25 Mio."); return;
+    }
+    setFile(selectedFile);
+    try { setPreview(parseCsvPreview(await selectedFile.text(), 6, delimiter)); }
+    catch { setPreview(null); setError("Impossible de lire ce fichier. Vérifiez son encodage et son contenu CSV."); }
+  }
+
+  async function changeDelimiter(next: string) {
+    setDelimiter(next);
+    setConfirmed(false);
+    if (!file) return;
+    try {
+      setPreview(parseCsvPreview(await file.text(), 6, next));
+      setError(null);
+    } catch {
+      setPreview(null);
+      setError("Impossible de prévisualiser le fichier avec ce séparateur. Vérifiez son contenu CSV.");
+    }
+  }
+
+  async function submitImport(event: React.FormEvent) {
+    event.preventDefault();
+    if (!session || !file || !preview || specIssues.length || !confirmed) return;
+    setBusy(true); setError(null); setUploadResult(null);
+    try {
+      const result = await createImport(session.accessToken, file, spec);
+      setUploadResult(result);
+      setFile(null); setPreview(null); setSpec(""); setConfirmed(false);
+      setSelected(null); setAnomalies([]); setReport(null); setReceipt(null); setVerify(null);
+      await refresh(session.accessToken);
     } catch (err) {
       setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   }
 
   async function openImport(summary: ImtImportSummary) {
     if (!session) return;
-    setError(null);
-    setVerify(null);
+    setError(null); setVerify(null); setSelected(null); setReport(null); setReceipt(null); setAnomalies([]); setDetailLoading(true);
     try {
-      const [detail, foundAnomalies, foundReport] = await Promise.all([
-        getImport(session.accessToken, summary.import_id),
+      const detail = await getImport(session.accessToken, summary.import_id);
+      setSelected(detail);
+      const [foundAnomalies, foundReport, foundReceipt] = await Promise.allSettled([
         listAnomalies(session.accessToken, summary.import_id),
         getReport(session.accessToken, summary.import_id),
+        getReceipt(session.accessToken, summary.import_id),
       ]);
-      setSelected(detail);
-      setAnomalies(foundAnomalies);
-      setReport(foundReport);
-    } catch (err) {
-      setError(errorText(err));
-    }
+      setAnomalies(foundAnomalies.status === "fulfilled" ? foundAnomalies.value : []);
+      setReport(foundReport.status === "fulfilled" ? foundReport.value : null);
+      setReceipt(foundReceipt.status === "fulfilled" ? foundReceipt.value : null);
+      if (foundReport.status === "rejected" || foundAnomalies.status === "rejected" || foundReceipt.status === "rejected") {
+        setError("Le détail est chargé, mais le rapport, le reçu ou les anomalies ne sont pas tous disponibles pour cet import.");
+      }
+    } catch (err) { setError(errorText(err)); }
+    finally { setDetailLoading(false); }
   }
 
   async function runVerify() {
     if (!session || !selected) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setVerify(await verifyImport(session.accessToken, selected.import_id));
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+    setBusy(true); setError(null);
+    try { setVerify(await verifyImport(session.accessToken, selected.import_id)); }
+    catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  function logout() {
+    void signOut(session);
+    setSession(null); setImports([]); setSelected(null); setReport(null); setReceipt(null); setAnomalies([]); setVerify(null);
   }
 
   return (
@@ -112,148 +172,136 @@ export default function ImportsPage() {
           <p className="eyebrow">Imports CSV · P1</p>
           <h1 className="page-title">Imports et rapports</h1>
           <p className="page-description">
-            Connexion Supabase Auth, puis lecture des imports de votre organisation via le
-            backend FastAPI. Aucune clé secrète n&apos;est utilisée dans le navigateur et
-            l&apos;organisation est résolue côté serveur.
+            Importez un fichier CSV avec son mapping métier explicite. L’authentification Supabase est conservée;
+            le backend résout l’organisation et traite les écritures.
           </p>
         </div>
       </div>
 
-      {(!authConfigured || !apiConfigured) && (
-        <div className="preview-banner" role="status">
-          <AlertTriangle size={18} />
-          <div>
-            <strong>Configuration requise</strong>
-            <p>
-              Définissez NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY (clé
-              publishable publique uniquement) et NEXT_PUBLIC_IMT_API_URL (backend FastAPI).
-            </p>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div className="preview-banner" role="alert" style={{ marginTop: 16 }}>
-          <AlertTriangle size={18} />
-          <div>
-            <strong>Erreur</strong>
-            <p>{error}</p>
-          </div>
-        </div>
-      )}
+      {(!authConfigured || !apiConfigured) && <div className="preview-banner" role="status">
+        <AlertTriangle size={18} /><div><strong>Configuration requise</strong><p>
+          Définissez NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY (clé publishable publique uniquement)
+          et NEXT_PUBLIC_IMT_API_URL. Ne placez jamais de clé service_role dans le frontend.
+        </p></div>
+      </div>}
+      {error && <div className="preview-banner" role="alert" style={{ marginTop: 16 }}>
+        <AlertTriangle size={18} /><div><strong>La requête n’a pas abouti</strong><p>{error}</p></div>
+      </div>}
+      {uploadResult && <div className="preview-banner green" role="status" style={{ marginTop: 16 }}>
+        <CheckCircle2 size={18} /><div><strong>Import créé</strong><p>Identifiant {uploadResult.import_id} · état {uploadResult.status}
+          {uploadResult.row_count != null ? ` · ${uploadResult.row_count} lignes` : ""}
+          {uploadResult.accepted_count != null ? ` · ${uploadResult.accepted_count} acceptées` : ""}
+        </p></div>
+      </div>}
 
       {!session ? (
         <form className="card card-pad" onSubmit={handleSignIn} style={{ marginTop: 20, maxWidth: 520 }}>
           <h2 className="card-title">Se connecter</h2>
-          <p className="card-subtitle">Session Supabase Auth de l&apos;utilisateur.</p>
-          <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>
-            Adresse courriel
-            <input
-              type="email" required value={email} autoComplete="username"
-              onChange={(e) => setEmail(e.target.value)}
-              style={{ display: "block", width: "100%", marginTop: 6, padding: "9px 11px" }}
-            />
+          <p className="card-subtitle">Session utilisateur Supabase Auth requise pour accéder aux imports.</p>
+          <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>Adresse courriel
+            <input type="email" required value={email} autoComplete="username" onChange={(e) => setEmail(e.target.value)}
+              style={{ display: "block", width: "100%", marginTop: 6, padding: "9px 11px" }} />
           </label>
-          <label style={{ display: "block", marginTop: 12, fontSize: 13 }}>
-            Mot de passe
-            <input
-              type="password" required value={password} autoComplete="current-password"
-              onChange={(e) => setPassword(e.target.value)}
-              style={{ display: "block", width: "100%", marginTop: 6, padding: "9px 11px" }}
-            />
+          <label style={{ display: "block", marginTop: 12, fontSize: 13 }}>Mot de passe
+            <input type="password" required value={password} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)}
+              style={{ display: "block", width: "100%", marginTop: 6, padding: "9px 11px" }} />
           </label>
-          <button type="submit" disabled={busy || !authConfigured} style={{ marginTop: 16 }}>
-            {busy ? <Loader2 size={15} /> : <ShieldCheck size={15} />} Se connecter
+          <button className="button primary" type="submit" disabled={busy || !authConfigured} style={{ marginTop: 16 }}>
+            {busy ? <Loader2 size={15} aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />} {busy ? "Connexion…" : "Se connecter"}
           </button>
         </form>
-      ) : (
-        <>
-          <div className="card card-pad" style={{ marginTop: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <div>
-                <strong>{session.email}</strong>
-                <p className="card-subtitle">Session active — les imports sont filtrés par organisation côté serveur.</p>
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" onClick={() => void refresh(session.accessToken)}>
-                  <RefreshCw size={15} /> Actualiser
-                </button>
-                <button type="button" onClick={() => { void signOut(session); setSession(null); setImports([]); setSelected(null); setReport(null); }}>
-                  <LogOut size={15} /> Déconnexion
-                </button>
-              </div>
-            </div>
+      ) : <>
+        <section className="card card-pad" style={{ marginTop: 20 }} aria-labelledby="upload-title">
+          <div className="card-heading"><div><h2 id="upload-title" className="card-title">Nouvel import</h2>
+            <p className="card-subtitle">Fichier CSV jusqu’à 25 Mio · les cibles doivent être déclarées dans votre mapping.</p></div>
           </div>
-
-          <div className="card card-pad" style={{ marginTop: 16 }}>
-            <h2 className="card-title">Vos imports ({imports.length})</h2>
-            {imports.length === 0 ? (
-              <p className="card-subtitle" style={{ marginTop: 8 }}>
-                Aucun import pour votre organisation pour le moment.
-              </p>
-            ) : (
-              <ul style={{ listStyle: "none", padding: 0, margin: "12px 0 0" }}>
-                {imports.map((item) => (
-                  <li key={item.import_id} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
-                    <button type="button" onClick={() => void openImport(item)} style={{ textAlign: "left" }}>
-                      <FileUp size={15} /> {item.source_filename ?? "import.csv"} — {item.status}
-                      {item.result_status ? ` (${item.result_status})` : ""} —{" "}
-                      {item.accepted_count ?? "—"}/{item.row_count ?? "—"} lignes acceptées
-                    </button>
-                    <div className="card-subtitle">trace {item.trace_id}</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {selected && (
-            <div className="card card-pad" style={{ marginTop: 16 }}>
-              <h2 className="card-title">Détail de l&apos;import</h2>
-              <p className="card-subtitle">
-                Statut {selected.status} · résultat {selected.result_status ?? "—"} · organisation{" "}
-                {selected.organization_id}
-              </p>
-              <p style={{ fontSize: 12, wordBreak: "break-all" }}>
-                SHA-256 source : {selected.source_sha256_initial ?? "—"}<br />
-                SHA-256 rapport : {selected.report_sha256 ?? "—"}
-              </p>
-              <button type="button" onClick={() => void runVerify()} disabled={busy}>
-                {busy ? <Loader2 size={15} /> : <CheckCircle2 size={15} />} Vérifier la chaîne
+          <form onSubmit={(event) => void submitImport(event)}>
+            <label style={{ display: "block", marginTop: 14, fontSize: 12, fontWeight: 650 }} htmlFor="csv-delimiter">Séparateur CSV</label>
+            <select id="csv-delimiter" value={delimiter} onChange={(e) => void changeDelimiter(e.target.value)} disabled={busy}
+              style={{ display: "block", width: "100%", maxWidth: 320, marginTop: 7, padding: "9px 11px" }}>
+              <option value=",">Virgule (,)</option><option value=";">Point-virgule (;)</option>
+              <option value="\t">Tabulation</option><option value="|">Barre verticale (|)</option>
+            </select>
+            <p className="card-subtitle" style={{ marginTop: 5 }}>Le champ <code>delimiter</code> de la spécification JSON doit correspondre à cette sélection.</p>
+            <label style={{ display: "block", marginTop: 14, fontSize: 12, fontWeight: 650 }} htmlFor="csv-file">Fichier CSV</label>
+            <input id="csv-file" type="file" accept=".csv,text/csv" onChange={(e) => void chooseFile(e.target.files?.[0])}
+              aria-describedby="csv-help" style={{ display: "block", width: "100%", marginTop: 7 }} />
+            <p id="csv-help" className="card-subtitle" style={{ marginTop: 6 }}>Sélectionnez un fichier à prévisualiser avant envoi.</p>
+            {preview && file && <div style={{ marginTop: 16 }}>
+              <div className="card-heading"><div><h3 className="card-title">Aperçu · {file.name}</h3>
+                <p className="card-subtitle">{preview.headers.length} colonne(s) · {preview.rowCount} ligne(s) de données détectées (comptage aperçu)</p></div></div>
+              {preview.headers.length === 0 ? <p className="card-subtitle" role="alert">Aucune ligne d’en-tête détectée.</p> :
+                <div className="data-table-wrap" style={{ marginTop: 10 }}><table className="data-table" style={{ minWidth: 500 }}>
+                  <thead><tr>{preview.headers.map((header, index) => <th key={`${header}-${index}`}>{header || `Colonne ${index + 1}`}</th>)}</tr></thead>
+                  <tbody>{preview.rows.map((row, ri) => <tr key={ri}>{preview.headers.map((_, ci) => <td key={ci}>{row[ci] ?? ""}</td>)}</tr>)}</tbody>
+                </table></div>}
+              <label htmlFor="import-spec" style={{ display: "block", marginTop: 18, fontSize: 12, fontWeight: 650 }}>Spécification JSON de mapping</label>
+              <textarea id="import-spec" value={spec} onChange={(e) => { setSpec(e.target.value); setConfirmed(false); }} rows={9}
+                spellCheck={false} aria-describedby="spec-help" placeholder={'{"version":"imt-csv-import.v1","columns":[{"source":"<en-tête CSV>","target":"<champ métier>","value_type":"number","unit":"<unité déclarée>"}],"timestamp":{"column":"<colonne horodatage>"},"delimiter":",","encoding":"utf-8","allow_extra_columns":false}'}
+                style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 7, padding: 12, border: "1px solid var(--line)", borderRadius: 8, fontFamily: "monospace", fontSize: 11 }} />
+              <p id="spec-help" className="card-subtitle" style={{ marginTop: 6 }}>Aucun mapping n’est deviné. Les noms de source doivent correspondre exactement aux en-têtes; indiquez vos cibles, types, unités et horodatage selon le contrat de votre jeu de données.</p>
+              {specIssues.length > 0 && <ul role="status" style={{ color: "#805a1b", fontSize: 11, paddingLeft: 20 }}>
+                {specIssues.map((issue) => <li key={issue}>{issue}</li>)}
+              </ul>}
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 13, fontSize: 11 }}>
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={specIssues.length > 0} />
+                <span>Je confirme que le fichier, le mapping métier et les unités ont été vérifiés avant envoi au backend.</span>
+              </label>
+              <button className="button primary" type="submit" disabled={busy || !confirmed || specIssues.length > 0 || !preview.headers.length} style={{ marginTop: 13 }}>
+                {busy ? <Loader2 size={15} aria-hidden="true" /> : <FileUp size={15} aria-hidden="true" />}
+                {busy ? "Import en cours…" : "Confirmer et importer"}
               </button>
-              {verify && (
-                <p style={{ fontSize: 13 }}>
-                  Vérification : <strong>{verify.status}</strong> — chaîne{" "}
-                  {verify.event_chain_valid ? "valide" : "non valide"}, rapport{" "}
-                  {verify.report_valid === true ? "valide" : "non concluant"},{" "}
-                  {verify.event_count} événement(s). Les empreintes SHA-256 prouvent l&apos;intégrité
-                  du contenu stocké, pas une signature cryptographique.
-                </p>
-              )}
-              <h3 style={{ fontSize: 13, marginTop: 16 }}>Anomalies ({anomalies.length})</h3>
-              {anomalies.length === 0 ? (
-                <p className="card-subtitle">Aucune anomalie enregistrée.</p>
-              ) : (
-                <ul style={{ fontSize: 12 }}>
-                  {anomalies.map((a, index) => (
-                    <li key={`${a.code}-${a.row ?? index}`}>
-                      {a.code} — ligne {a.row ?? "—"} — {a.column ?? "—"} : {a.detail}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <h3 style={{ fontSize: 13, marginTop: 16 }}>Rapport JSON</h3>
-              {report ? (
-                <pre style={{ maxHeight: 420, overflow: "auto", padding: 12, borderRadius: 8, background: "#f5f7f6", fontSize: 11, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                  {JSON.stringify(report, null, 2)}
-                </pre>
-              ) : (
-                <p className="card-subtitle">Rapport non chargé.</p>
-              )}
-            </div>
-          )}
-        </>
-      )}
+            </div>}
+          </form>
+        </section>
+
+        <section className="card card-pad" style={{ marginTop: 16 }} aria-labelledby="history-title">
+          <div className="card-heading"><div><h2 id="history-title" className="card-title">Historique des imports</h2>
+            <p className="card-subtitle">Données retournées par le backend pour l’organisation résolue côté serveur.</p></div>
+            <button className="button" type="button" onClick={() => void refresh(session.accessToken)} disabled={listLoading}>
+              {listLoading ? <Loader2 size={14} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} Actualiser
+            </button></div>
+          {listLoading ? <p className="card-subtitle" role="status" style={{ marginTop: 12 }}>Chargement des imports…</p> : imports.length === 0 ?
+            <p className="card-subtitle" role="status" style={{ marginTop: 12 }}>Aucune donnée : aucun import retourné par le backend.</p> :
+            <div className="data-table-wrap" style={{ marginTop: 12 }}><table className="data-table"><thead><tr>
+              <th>Fichier / trace</th><th>Création</th><th>État</th><th>Lignes acceptées</th><th>Action</th>
+            </tr></thead><tbody>{imports.map((item) => <tr key={item.import_id}>
+              <td><span className="table-primary">{item.source_filename ?? "Nom indisponible"}</span><span className="table-secondary">{item.trace_id}</span></td>
+              <td>{item.created_at ? new Date(item.created_at).toLocaleString() : "Non disponible"}</td>
+              <td>{item.status}{item.result_status ? ` · ${item.result_status}` : ""}</td>
+              <td>{item.accepted_count ?? "Non disponible"} / {item.row_count ?? "Non disponible"}</td>
+              <td><button className="button" type="button" onClick={() => void openImport(item)} disabled={detailLoading}>Consulter</button></td>
+            </tr>)}</tbody></table></div>}
+        </section>
+
+        {detailLoading && <p className="card-subtitle" role="status" style={{ marginTop: 12 }}>Chargement du détail, du rapport, du reçu et des anomalies…</p>}
+        {selected && <section className="card card-pad" style={{ marginTop: 16 }} aria-labelledby="detail-title">
+          <h2 id="detail-title" className="card-title">Détail de l’import</h2>
+          <p className="card-subtitle" style={{ marginTop: 6 }}>État {selected.status} · résultat {selected.result_status ?? "Non disponible"} · ID {selected.import_id}</p>
+          <dl className="kv-list" style={{ marginTop: 12 }}>
+            <div className="kv-row"><dt className="kv-key">Empreinte SHA-256 source (hexadécimale)</dt><dd className="kv-value">{selected.source_sha256_initial ?? "Non disponible"}</dd></div>
+            <div className="kv-row"><dt className="kv-key">Empreinte SHA-256 rapport</dt><dd className="kv-value">{selected.report_sha256 ?? "Non disponible"}</dd></div>
+          </dl>
+          <p className="card-subtitle">Une empreinte SHA-256 permet un contrôle de cohérence du contenu; elle ne constitue ni une signature électronique, ni une certification métrologique.</p>
+          <button className="button" type="button" onClick={() => void runVerify()} disabled={busy} style={{ marginTop: 12 }}>
+            {busy ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} Vérifier la chaîne
+          </button>
+          {verify && <p role="status" className="card-subtitle" style={{ marginTop: 10 }}>Résultat {verify.status} · chaîne d’événements {verify.event_chain_valid ? "valide" : "non valide"} · rapport {verify.report_valid === true ? "valide" : "non concluant"} · {verify.event_count} événement(s).</p>}
+          <h3 className="card-title" style={{ marginTop: 18 }}>Anomalies ({anomalies.length})</h3>
+          {anomalies.length === 0 ? <p className="card-subtitle" style={{ marginTop: 6 }}>Aucune donnée d’anomalie disponible ou enregistrée.</p> :
+            <ul style={{ fontSize: 11 }}>{anomalies.map((a, index) => <li key={`${a.code}-${a.row ?? index}`}>{a.code} — ligne {a.row ?? "—"} — {a.column ?? "—"} : {a.detail}</li>)}</ul>}
+          <h3 className="card-title" style={{ marginTop: 18 }}>Rapport</h3>
+          {report ? <pre className="json-block" style={{ marginTop: 8 }}>{JSON.stringify(report, null, 2)}</pre> :
+            <p className="card-subtitle" role="status" style={{ marginTop: 6 }}>Rapport non disponible pour cet import.</p>}
+          <h3 className="card-title" style={{ marginTop: 18 }}>Reçu de traçabilité</h3>
+          {receipt ? <pre className="json-block" style={{ marginTop: 8 }}>{JSON.stringify(receipt, null, 2)}</pre> :
+            <p className="card-subtitle" role="status" style={{ marginTop: 6 }}>Reçu non disponible pour cet import.</p>}
+        </section>}
+        <div className="card card-pad" style={{ marginTop: 16, display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <div><strong>{session.email}</strong><p className="card-subtitle">Session active — contrôle d’accès effectué par le backend.</p></div>
+          <button className="button" type="button" onClick={logout}><LogOut size={14} aria-hidden="true" /> Déconnexion</button>
+        </div>
+      </>}
     </div>
   );
 }
