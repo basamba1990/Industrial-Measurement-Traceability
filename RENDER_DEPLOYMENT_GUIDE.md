@@ -1,25 +1,25 @@
 # Guide manuel de mise en service IMT sur Render et Vercel
 
-**État au 23 décembre 2026 :** le code de préparation du backend est dans la branche `feat/supabase-p1-foundation`. Aucun service Render n’a été inspecté ou déployé. Le tableau de bord Render affichait une demande de connexion. Ce guide décrit les opérations à faire manuellement ; il ne confirme pas qu’elles ont été faites.
+**État au 24 décembre 2026 :** le commit `ec84fd6` a été poussé et vérifié sur `main`. Le journal Render fourni concerne l’ancien commit `ed2e227` et montre que l’extra `deploy` manquait, d’où `uvicorn: command not found`. Le code poussé déclare cet extra et le test local de démarrage réussit, mais le déploiement Render n’est pas confirmé : les sondes publiques `/health` et `/ready` expirent et l’API Render n’est pas accessible pour lire le nouveau statut.
 
-Le projet Supabase autorisé est uniquement `ugiklcufbucfrjwdvzof`. Le service Render de cette branche vise ce projet et refuse une autre URL Supabase au démarrage. La Pull Request #7 vers `main` doit rester ouverte jusqu’à votre accord explicite de fusion.
+Le seul projet Supabase autorisé pour IMT est `ugiklcufbucfrjwdvzof`. Le backend vise ce projet et refuse une autre URL Supabase au démarrage. Aucun secret n’est inclus dans le dépôt et aucune migration Supabase n’a été exécutée par cette tâche.
 
-**Précondition Supabase non exécutée ici :** la migration additive `supabase/migrations/20261223000002_lockdown_profile_updates.sql` retire aux utilisateurs authentifiés le droit de modifier les profils et les rôles. Avant tout service de préproduction, vérifier qu’elle a été appliquée au projet autorisé après la migration `20261223000001`; cette tâche ne l’a pas appliquée ni vérifiée.
+**Précondition Supabase non exécutée ici :** la migration `supabase/migrations/20261224140300_lockdown_profile_updates.sql` durcit la mise à jour des profils. L’historique distant ne correspond pas aux noms des migrations locales; ne lancez pas `db push` avant d’avoir réconcilié et vérifié cet historique. Cette tâche n’a appliqué aucune migration.
 
 ## 1. Choisir le service et le niveau de disponibilité
 
-Connectez-vous au [tableau de bord Render](https://dashboard.render.com). Vérifiez d’abord si un service existe déjà pour le dépôt `basamba1990/Industrial-Measurement-Traceability` et la branche `feat/supabase-p1-foundation`.
+Le service Render existant identifié dans les informations fournies est `imt-api` (`srv-dcmhfr4s728c738ui22g`), lié au dépôt `basamba1990/Industrial-Measurement-Traceability`. Utilisez uniquement ce service; le statut du nouveau déploiement doit encore être vérifié dans le tableau de bord Render.
 
 - Si le service existe et correspond bien à IMT, réutilisez-le. Vérifiez son dépôt, sa branche et ses variables avant de modifier ses paramètres. Ne synchronisez pas un Blueprint susceptible de modifier d’autres services.
 - Si aucun service correspondant n’existe, arrêtez-vous : aucun nouveau service ni Blueprint ne doit être créé dans ce périmètre. Signalez le blocage et demandez une autorisation explicite avant toute création.
-- Gardez la branche du service existant sur `feat/supabase-p1-foundation` pour cette validation. Ce déploiement est une préversion de la branche de PR, pas encore une version issue de `main`.
+- La branche intégrée et poussée est désormais `main`. Le push peut déclencher l’auto-déploiement du service; n’en déduisez pas sa réussite sans vérifier le déploiement et les health checks.
 - N’appliquez pas le Blueprint si cela peut créer un service ou modifier d’autres ressources. Pour un service existant, vérifiez chaque changement et configurez-le dans le service ciblé uniquement.
 
-Le fichier racine `render.yaml` configure la région Frankfurt, Python `3.12.12`, la route de santé `/ready`, les variables sans valeur secrète et le déploiement automatique désactivé. Il choisit toutefois le plan **Free**. Render indique que les services Web Free s’arrêtent après 15 minutes sans requête, prennent environ une minute à redémarrer et ne sont pas prévus pour les applications de production. Ils ont aussi un système de fichiers éphémère. Le plan Free convient uniquement à un essai synthétique ponctuel. Ne changez pas de plan et n’engagez pas de dépense sans autorisation explicite.
+Le fichier racine `render.yaml` décrit Frankfurt, Python `3.12.12`, la route de santé `/ready`, des variables secrètes non synchronisées et l’auto-déploiement sur commit. Le journal de l’ancien commit montre toutefois Python `3.14.10`; le manifeste ne met pas automatiquement à jour les réglages d’un service créé manuellement. Vérifiez les paramètres réels du service existant. Le manifeste choisit le plan **Free** : ce plan convient uniquement à un essai synthétique ponctuel et n’est pas recommandé pour la production. Ne changez pas de plan et n’engagez pas de dépense sans autorisation explicite.
 
 ## 2. Créer le rôle PostgreSQL serveur
 
-Le backend ne doit pas se connecter avec le mot de passe du rôle `postgres`. Créez un rôle dédié nommé `imt_backend_runtime`, sans privilèges de superutilisateur, création de base ou création de rôle. Le code utilise des requêtes SQL explicitement limitées à l’organisation authentifiée et aux tables IMT.
+Le backend ne doit pas se connecter avec le mot de passe du rôle `postgres`. Le rôle dédié `imt_backend_runtime` était absent du projet IMT lors de l’audit; la connexion PostgreSQL de production reste donc bloquée tant qu’un rôle n’est pas créé et validé selon le modèle de sécurité ci-dessous. Le code utilise des requêtes SQL explicitement limitées à l’organisation authentifiée et aux tables IMT.
 
 Ce rôle doit avoir l’attribut `BYPASSRLS` pour que le service FastAPI puisse lire les profils et écrire les imports sans utiliser la clé utilisateur de chaque requête comme session PostgreSQL. **RLS reste activé sur les tables** : ce rôle dédié le contourne uniquement côté serveur. Une erreur dans le backend pourrait donc franchir l’isolation RLS. Gardez son mot de passe uniquement dans le gestionnaire de secrets Render, limitez ses droits aux tables listées ci-dessous, et ne l’utilisez jamais depuis le navigateur.
 
@@ -124,7 +124,7 @@ La commande `uvicorn` écoute en HTTP à l’intérieur du service. Render termi
 
 ## 6. Déployer et vérifier le backend
 
-Vérifiez les noms des variables dans le tableau Render sans révéler leurs valeurs. Lancez ensuite un déploiement manuel. Comme l’auto-déploiement est désactivé, une modification de branche ne part pas en production sans action manuelle.
+Vérifiez les noms des variables dans le tableau Render sans révéler leurs valeurs. Le push du commit `ec84fd6` peut avoir déclenché automatiquement un déploiement; consultez d’abord **Events/Deploys** pour éviter de lancer un doublon. Les journaux fournis sont antérieurs au push. Si les réglages du service n’ont pas été mis à jour depuis le tableau de bord, appliquez-les au service existant avant une nouvelle tentative.
 
 Sur la page **Events/Deploys**, attendez la réussite du build, le démarrage de l’instance et le passage du health check. En cas d’échec, ne retirez pas le health check. Corrigez les variables ou la commande, puis redéployez.
 
@@ -141,7 +141,7 @@ Consultez **Logs** et **Events** pour les erreurs de démarrage et les codes HTT
 
 ## 7. Configurer Vercel après l’URL Render
 
-Dans le projet Vercel existant, vérifiez que le dépôt est le même et que le **Root Directory** est `frontend`. Gardez le preset Next.js. Pour une préversion de la branche, configurez l’environnement **Preview** ; ne modifiez pas l’environnement **Production** avant l’accord de fusion et la validation de la branche.
+Dans le projet Vercel existant, vérifiez que le dépôt est le même et que le **Root Directory** est `frontend`. Gardez le preset Next.js. Si Vercel déploie `main` en Production, vérifiez les variables publiques et le build déclenché; ne placez jamais de clé serveur ou de DSN dans Vercel ou le frontend.
 
 Le navigateur conserve actuellement le jeton d’accès et le jeton de rafraîchissement dans `localStorage`. Une faille XSS de même origine pourrait les lire; le jeton de rafraîchissement permet de prolonger la session. Limitez les essais à des comptes et données synthétiques. Avant un usage de production, préférer une session backend avec cookie `HttpOnly`, `Secure`, `SameSite` ou faire accepter formellement ce risque après revue XSS/CSP.
 
@@ -209,9 +209,9 @@ Tout échec d’isolation, accès anonyme, accès public Storage ou health check
 
 ## 9. Après la validation et retour arrière
 
-Laissez l’auto-déploiement désactivé pendant la validation. Conservez la PR #7 ouverte. Après votre accord explicite de fusion, la branche Render pourra être basculée sur `main` dans un changement séparé. Ne fusionnez pas la PR au titre de ce guide.
+Le commit P1 est intégré à `main`; l’auto-déploiement du service existant est indiqué comme actif dans les informations fournies. Le push ne constitue pas une validation de mise en service : confirmez un nouveau déploiement sain, `/health` et `/ready`, les variables requises et l’accès PostgreSQL avant toute utilisation. N’appliquez pas les migrations tant que l’historique distant n’a pas été réconcilié.
 
-Si un déploiement échoue, conservez l’instance précédente et utilisez le rollback Render seulement vers une version connue. Si une clé a été exposée, révoquez-la dans Supabase, créez une nouvelle valeur et remplacez-la uniquement dans les paramètres sécurisés du fournisseur. Ne modifiez pas les politiques ou la configuration d’un autre projet.
+Si un déploiement échoue, conservez l’instance précédente et utilisez le rollback Render seulement vers une version connue. Un hook de déploiement Render a été inclus dans une pièce jointe antérieure : régénérez-le avant toute réutilisation. Si une autre clé a été exposée, révoquez-la dans Supabase, créez une nouvelle valeur et remplacez-la uniquement dans les paramètres sécurisés du fournisseur. Ne modifiez pas les politiques ou la configuration d’un autre projet.
 
 ## Références officielles
 
