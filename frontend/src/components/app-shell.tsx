@@ -7,6 +7,7 @@ import {
   Activity, AlertTriangle, Archive, ClipboardCheck, FileUp, Gauge,
   Menu, Network, ShieldCheck, X,
 } from "lucide-react";
+import { apiConfigured } from "@/lib/imt-api";
 
 const navigation = [
   { href: "/dashboard", label: "Vue d’ensemble", icon: Activity },
@@ -64,7 +65,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </nav>
         <div className="sidebar-bottom">
           <div className="workspace-chip"><span className="workspace-dot" /> Mode démonstration</div>
-          <span className="workspace-caption">Aucune API métier connectée</span>
+          <span className="workspace-caption">
+            {apiConfigured ? "URL API configurée · état non vérifié" : "Aucune URL API configurée"}
+          </span>
         </div>
       </aside>
 
@@ -79,7 +82,10 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             <span className="topbar-product">{active?.label ?? "Vue d’ensemble"}</span>
           </div>
           <div className="topbar-right">
-            <span className="topbar-status"><AlertTriangle size={13} /> API non intégrée</span>
+            <span className="topbar-status" role="status">
+              <AlertTriangle size={13} />
+              {apiConfigured ? "API configurée · non vérifiée" : "API non configurée"}
+            </span>
           </div>
         </header>
         <main className="content">{children}</main>

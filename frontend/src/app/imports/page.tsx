@@ -5,10 +5,10 @@ import {
   AlertTriangle, CheckCircle2, FileUp, Loader2, LogOut, RefreshCw, ShieldCheck,
 } from "lucide-react";
 import {
-  apiConfigured, authConfigured, getImport, listAnomalies, listImports,
-  loadStoredSession, signInWithPassword, signOut, verifyImport,
+  apiConfigured, authConfigured, getImport, getReport, listAnomalies, listImports,
+  loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
   type AuthSession, type ImtAnomaly, type ImtImportDetail, type ImtImportSummary,
-  type ImtVerifyResult,
+  type ImtReport, type ImtVerifyResult,
 } from "@/lib/imt-api";
 
 function errorText(error: unknown): string {
@@ -25,12 +25,21 @@ export default function ImportsPage() {
   const [imports, setImports] = useState<ImtImportSummary[]>([]);
   const [selected, setSelected] = useState<ImtImportDetail | null>(null);
   const [anomalies, setAnomalies] = useState<ImtAnomaly[]>([]);
+  const [report, setReport] = useState<ImtReport | null>(null);
   const [verify, setVerify] = useState<ImtVerifyResult | null>(null);
 
   useEffect(() => {
     const stored = loadStoredSession();
-    if (stored && stored.expiresAt > Date.now()) setSession(stored);
-    else if (stored) signOut();
+    let mounted = true;
+    if (stored) {
+      void restoreSession(stored).then((restored) => {
+        const current = loadStoredSession();
+        if (mounted && ((restored && current?.refreshToken === restored.refreshToken) || (!restored && !current))) {
+          setSession(restored);
+        }
+      });
+    }
+    return () => { mounted = false; };
   }, []);
 
   const refresh = useCallback(async (token: string) => {
@@ -38,8 +47,8 @@ export default function ImportsPage() {
     try {
       setImports(await listImports(token));
     } catch (err) {
-      if (err instanceof Error && err.message.includes("Session")) {
-        signOut();
+      if (err && typeof err === "object" && "status" in err && err.status === 401) {
+        void signOut();
         setSession(null);
       }
       setError(errorText(err));
@@ -47,7 +56,7 @@ export default function ImportsPage() {
   }, []);
 
   useEffect(() => {
-    if (session) void refresh(session.accessToken);
+    if (session) void Promise.resolve().then(() => refresh(session.accessToken));
   }, [session, refresh]);
 
   async function handleSignIn(event: React.FormEvent) {
@@ -70,8 +79,14 @@ export default function ImportsPage() {
     setError(null);
     setVerify(null);
     try {
-      setSelected(await getImport(session.accessToken, summary.import_id));
-      setAnomalies(await listAnomalies(session.accessToken, summary.import_id));
+      const [detail, foundAnomalies, foundReport] = await Promise.all([
+        getImport(session.accessToken, summary.import_id),
+        listAnomalies(session.accessToken, summary.import_id),
+        getReport(session.accessToken, summary.import_id),
+      ]);
+      setSelected(detail);
+      setAnomalies(foundAnomalies);
+      setReport(foundReport);
     } catch (err) {
       setError(errorText(err));
     }
@@ -163,7 +178,7 @@ export default function ImportsPage() {
                 <button type="button" onClick={() => void refresh(session.accessToken)}>
                   <RefreshCw size={15} /> Actualiser
                 </button>
-                <button type="button" onClick={() => { signOut(); setSession(null); setImports([]); setSelected(null); }}>
+                <button type="button" onClick={() => { void signOut(session); setSession(null); setImports([]); setSelected(null); setReport(null); }}>
                   <LogOut size={15} /> Déconnexion
                 </button>
               </div>
@@ -226,6 +241,14 @@ export default function ImportsPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+              <h3 style={{ fontSize: 13, marginTop: 16 }}>Rapport JSON</h3>
+              {report ? (
+                <pre style={{ maxHeight: 420, overflow: "auto", padding: 12, borderRadius: 8, background: "#f5f7f6", fontSize: 11, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                  {JSON.stringify(report, null, 2)}
+                </pre>
+              ) : (
+                <p className="card-subtitle">Rapport non chargé.</p>
               )}
             </div>
           )}

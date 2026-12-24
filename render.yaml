@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: imt-api
+    runtime: python
+    region: frankfurt
+    plan: free
+    branch: main
+    buildCommand: pip install '.[supabase,deploy]'
+    startCommand: uvicorn industrial_measurement_traceability.production:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /ready
+    autoDeployTrigger: "commit"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: IMT_SUPABASE_URL
+        value: https://ugiklcufbucfrjwdvzof.supabase.co
+      - key: IMT_SUPABASE_ANON_KEY
+        sync: false
+      - key: IMT_SUPABASE_DB_URL
+        sync: false
+      - key: IMT_SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: IMT_CORS_ORIGINS
+        sync: false
