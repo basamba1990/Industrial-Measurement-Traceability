@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle, CheckCircle2, FileUp, Loader2, LogOut, RefreshCw, ShieldCheck,
 } from "lucide-react";
@@ -209,6 +210,9 @@ export default function ImportsPage() {
           <button className="button primary" type="submit" disabled={busy || !authConfigured} style={{ marginTop: 16 }}>
             {busy ? <Loader2 size={15} aria-hidden="true" /> : <ShieldCheck size={15} aria-hidden="true" />} {busy ? "Connexion…" : "Se connecter"}
           </button>
+          <p className="card-subtitle" style={{ marginTop: 12 }}>
+            Pas encore de compte ? <Link className="inline-link" href="/register">Créer un compte</Link>
+          </p>
         </form>
       ) : <>
         <section className="card card-pad" style={{ marginTop: 20 }} aria-labelledby="upload-title">

@@ -202,6 +202,9 @@ function normalizeErrorCode(value: unknown): string | null {
   if (message === "email not confirmed") return "email_not_confirmed";
   if (message === "user is banned" || message === "user banned") return "user_banned";
   if (message === "email rate limit exceeded" || message === "too many requests") return "rate_limit";
+  if (message === "user already registered" || message === "user already exists") return "user_already_exists";
+  if (message === "password should be at least 6 characters") return "weak_password";
+  if (message === "signups not allowed for this instance") return "signup_disabled";
   return null;
 }
 
@@ -236,6 +239,9 @@ async function parseError(response: Response, context: ErrorContext = "api"): Pr
     invalid_grant: "Adresse courriel ou mot de passe incorrect.",
     email_not_confirmed: "Confirmez votre adresse courriel avant de vous connecter.",
     user_banned: "Ce compte est temporairement indisponible. Contactez un administrateur.",
+    user_already_exists: "Un compte existe déjà pour cette adresse courriel. Connectez-vous ou utilisez une autre adresse.",
+    weak_password: "Mot de passe trop court. Utilisez au moins 6 caractères, idéalement une phrase de passe unique.",
+    signup_disabled: "Les inscriptions publiques sont désactivées pour ce projet. Contactez un administrateur.",
     rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
     over_request_rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
     over_email_send_rate_limit: "Trop de tentatives. Patientez avant de réessayer.",
@@ -258,11 +264,100 @@ async function parseError(response: Response, context: ErrorContext = "api"): Pr
     file_too_large: "Fichier trop volumineux (limite 25 Mio).",
   };
   if (friendly[code]) safeMessage = friendly[code];
-  else if (context === "auth" && response.status === 400) safeMessage = "Connexion refusée (HTTP 400). Vérifiez vos identifiants ou contactez l’administrateur du compte.";
+  else if (context === "auth" && response.status === 400) safeMessage = "Authentification refusée (HTTP 400). Vérifiez les informations saisies ou contactez l’administrateur du compte.";
   else if (response.status === 400) safeMessage = "La requête a été refusée comme invalide (HTTP 400). Vérifiez le fichier et la spécification d’import.";
   else if (response.status === 422) safeMessage = "Le fichier ou la spécification ne respecte pas le contrat d’import (HTTP 422). Vérifiez les colonnes et les types.";
   else if (response.status === 503) safeMessage = "Le service est temporairement indisponible. Réessayez plus tard.";
   return new ImtApiError(response.status, code, safeMessage);
+}
+
+export interface SignUpRequest {
+  fullName: string;
+  email: string;
+  password: string;
+  /** Nom libre de l’organisation demandée. Il ne sélectionne aucune organisation existante. */
+  requestedOrganizationName: string;
+}
+
+export interface SignUpResult {
+  /** true quand Supabase a immédiatement retourné une session utilisable. */
+  hasSession: boolean;
+  /** true quand une confirmation par courriel reste nécessaire avant connexion. */
+  requiresEmailConfirmation: boolean;
+  userId: string | null;
+  email: string;
+}
+
+function toAuthSession(body: {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  user?: { email?: string };
+}, fallbackEmail: string): AuthSession {
+  return {
+    accessToken: body.access_token,
+    refreshToken: body.refresh_token,
+    expiresAt: Date.now() + body.expires_in * 1000,
+    email: body.user?.email ?? fallbackEmail,
+  };
+}
+
+/**
+ * Crée un compte Supabase Auth par courriel/mot de passe.
+ *
+ * Sécurité : seuls le nom complet et le nom d’organisation demandée sont
+ * transmis comme métadonnées affichables. Aucun rôle, aucune organisation_id
+ * et aucun statut d’activation ne sont envoyés; l’association réelle à une
+ * organisation reste une décision backend/admin via imt.profiles.
+ */
+export async function signUpWithPassword(request: SignUpRequest): Promise<SignUpResult> {
+  if (!authConfigured) {
+    throw new ImtApiError(0, "auth_not_configured", "Configuration Supabase Auth absente côté frontend.");
+  }
+  const email = request.email.trim().toLowerCase();
+  let response: Response;
+  try {
+    const origin = typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+      ? window.location.origin
+      : null;
+    response = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password: request.password,
+        data: {
+          full_name: request.fullName.trim(),
+          requested_organization_name: request.requestedOrganizationName.trim(),
+        },
+        ...(origin ? { options: { emailRedirectTo: `${origin}/imports` } } : {}),
+      }),
+    });
+  } catch {
+    throw new ImtApiError(0, "network_error", "Réseau injoignable : vérifiez la connexion et l’URL Supabase.");
+  }
+  if (!response.ok) throw await parseError(response, "auth");
+  const body = (await response.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    user?: { id?: string; email?: string } | null;
+  };
+  const hasSession = Boolean(body.access_token && body.refresh_token && body.expires_in);
+  if (hasSession) {
+    storeSession(toAuthSession(body as {
+      access_token: string;
+      refresh_token: string;
+      expires_in: number;
+      user?: { email?: string };
+    }, email));
+  }
+  return {
+    hasSession,
+    requiresEmailConfirmation: !hasSession,
+    userId: body.user?.id ?? null,
+    email: body.user?.email ?? email,
+  };
 }
 
 /** Connexion Supabase Auth par mot de passe (clé publishable uniquement). */
@@ -290,12 +385,7 @@ export async function signInWithPassword(
     expires_in: number;
     user?: { email?: string };
   };
-  const session: AuthSession = {
-    accessToken: body.access_token,
-    refreshToken: body.refresh_token,
-    expiresAt: Date.now() + body.expires_in * 1000,
-    email: body.user?.email ?? email,
-  };
+  const session = toAuthSession(body, email);
   storeSession(session);
   return session;
 }

@@ -122,4 +122,60 @@ describe("client API IMT", () => {
     expect(String(url)).toBe("https://api.example.test/api/v1/imports/import-test/receipt");
     expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer test-access-token");
   });
+
+  it("inscrit un compte sans session immédiate quand la confirmation e-mail est requise", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(JSON.stringify({
+        user: { id: "user-test", email: "personne@example.test" },
+        session: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.signUpWithPassword({
+      fullName: "Personne Test",
+      email: "Personne@Example.Test",
+      password: "mot-de-passe-test",
+      requestedOrganizationName: "Organisation demandée",
+    })).resolves.toEqual({
+      hasSession: false,
+      requiresEmailConfirmation: true,
+      userId: "user-test",
+      email: "personne@example.test",
+    });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://auth.example.test/auth/v1/signup");
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body.email).toBe("personne@example.test");
+    expect(body.data).toEqual({
+      full_name: "Personne Test",
+      requested_organization_name: "Organisation demandée",
+    });
+    expect(JSON.stringify(body)).not.toContain("organization_id");
+    expect(JSON.stringify(body)).not.toContain("\"role\"");
+    expect(JSON.stringify(body)).not.toContain("admin");
+  });
+
+  it("conserve une session immédiate si Supabase la retourne après inscription", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(JSON.stringify({
+        access_token: "access-token-test",
+        refresh_token: "refresh-token-test",
+        expires_in: 3600,
+        user: { id: "user-test", email: "personne@example.test" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.signUpWithPassword({
+      fullName: "Personne Test",
+      email: "personne@example.test",
+      password: "mot-de-passe-test",
+      requestedOrganizationName: "Organisation demandée",
+    })).resolves.toMatchObject({ hasSession: true, requiresEmailConfirmation: false, userId: "user-test" });
+  });
 });

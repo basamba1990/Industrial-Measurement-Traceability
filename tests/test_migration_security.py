@@ -8,7 +8,7 @@ class MigrationSecurityTests(unittest.TestCase):
             Path(__file__).parents[1]
             / "supabase"
             / "migrations"
-            / "20261224140300_lockdown_profile_updates.sql"
+            / "20261224221450_lockdown_profile_updates.sql"
         ).read_text(encoding="utf-8").lower()
         self.assertIn("revoke update on table imt.profiles from authenticated", migration)
         self.assertIn("drop policy if exists profiles_member_update on imt.profiles", migration)
