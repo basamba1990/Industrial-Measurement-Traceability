@@ -37,6 +37,8 @@ from fastapi.responses import JSONResponse
 from .core.contract_v1 import sha256_v1_hex
 from .csv_ingestion.contracts import ColumnSpec, CsvImportSpec, TimestampSpec
 from .csv_ingestion.service import CsvImportError, CsvIngestionService
+from .monitoring.routes import build_monitoring_router
+from .monitoring.service import MonitoringService
 from .storage.memory_repository import MemoryIMTRepository
 
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -655,6 +657,12 @@ def create_supabase_app(
         user_id = service.authenticate(authorization)
         organization_id = service.resolve_organization(user_id, requested_org)
         return user_id, organization_id
+
+    # Monitoring & Evaluation module: same authentication and
+    # server-side organization resolution as the imports surface.
+    monitoring_service = MonitoringService(service.repository)
+    api.state.imt_monitoring_service = monitoring_service
+    api.include_router(build_monitoring_router(monitoring_service, _context))
 
     @api.get("/health")
     async def health() -> dict[str, str]:
