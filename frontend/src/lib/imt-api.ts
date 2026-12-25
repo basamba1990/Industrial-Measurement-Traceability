@@ -488,3 +488,133 @@ export async function verifyImport(accessToken: string, importId: string): Promi
     method: "POST",
   });
 }
+
+// ---------------------------------------------------------------------------
+// Monitoring & Evaluation module (research projects)
+// ---------------------------------------------------------------------------
+
+export interface MonitoringProject {
+  id: string;
+  code: string | null;
+  name: string;
+  description: string | null;
+  region: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  status: string;
+  is_demo?: boolean;
+}
+
+export interface MonitoringIndicatorSummary {
+  indicator_id: string | null;
+  project_id: string | null;
+  name: string;
+  unit: string | null;
+  period: string | null;
+  target_value: number | null;
+  actual_value: number | null;
+  gap: number | null;
+  achievement_rate: number | null;
+  achievement_band: string;
+  observation_count: number;
+  regions_covered: string[];
+}
+
+export interface MonitoringQualityIssue {
+  code: string;
+  entity_type: string;
+  entity_id: string | null;
+  detail: string;
+  severity: string;
+  status: string;
+}
+
+export interface MonitoringOverview {
+  organization_id: string;
+  project_count: number;
+  indicator_count: number;
+  observation_count: number;
+  data_source_count: number;
+  mean_achievement_rate: number | null;
+  projects: Array<{
+    project_id: string | null;
+    code: string | null;
+    name: string;
+    region: string | null;
+    status: string;
+    indicator_count: number;
+    mean_achievement_rate: number | null;
+    bands: Record<string, number>;
+    summaries: MonitoringIndicatorSummary[];
+  }>;
+  regional_comparison: Array<{
+    region: string;
+    indicator_count: number;
+    mean_achievement_rate: number | null;
+  }>;
+}
+
+export async function getMonitoringOverview(accessToken: string): Promise<MonitoringOverview> {
+  return apiFetch<MonitoringOverview>("/api/v1/monitoring/overview", accessToken);
+}
+
+export async function listMonitoringProjects(accessToken: string): Promise<MonitoringProject[]> {
+  const data = await apiFetch<{ projects: MonitoringProject[] }>(
+    "/api/v1/monitoring/projects",
+    accessToken,
+  );
+  return data.projects ?? [];
+}
+
+export async function createMonitoringProject(
+  accessToken: string,
+  payload: { code?: string; name: string; region?: string; status?: string },
+): Promise<MonitoringProject> {
+  return apiFetch<MonitoringProject>("/api/v1/monitoring/projects", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listMonitoringIndicators(
+  accessToken: string,
+): Promise<MonitoringIndicatorSummary[]> {
+  const data = await apiFetch<{ indicators: MonitoringIndicatorSummary[] }>(
+    "/api/v1/monitoring/indicators",
+    accessToken,
+  );
+  return data.indicators ?? [];
+}
+
+export async function getMonitoringQuality(accessToken: string): Promise<{
+  issue_count: number;
+  issues: MonitoringQualityIssue[];
+}> {
+  return apiFetch("/api/v1/monitoring/quality", accessToken);
+}
+
+export async function seedMonitoringDemo(accessToken: string): Promise<{
+  seeded: boolean;
+  counts?: Record<string, number>;
+}> {
+  return apiFetch("/api/v1/monitoring/demo/seed", accessToken, { method: "POST" });
+}
+
+export function monitoringExportUrl(kind: string): string {
+  return `${API_BASE}/api/v1/monitoring/export/${kind}.csv`;
+}
+
+const MONITORING_ERRORS: Record<string, string> = {
+  monitoring_project_not_found: "Projet introuvable ou non accessible pour votre organisation.",
+  monitoring_export_not_found: "Export introuvable pour votre organisation.",
+  invalid_project: "Projet invalide : vérifiez le nom et le statut.",
+  invalid_indicator: "Indicateur invalide : vérifiez le nom et les valeurs.",
+};
+
+export function monitoringErrorMessage(error: unknown): string {
+  if (error instanceof ImtApiError) {
+    return MONITORING_ERRORS[error.code] ?? error.message;
+  }
+  return "Erreur inattendue lors de l’appel au module Monitoring & Evaluation.";
+}

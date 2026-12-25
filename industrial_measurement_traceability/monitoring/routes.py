@@ -1,0 +1,151 @@
+"""FastAPI routes for the Monitoring & Evaluation module.
+
+Authorization mirrors the imports surface exactly: the bearer token is
+verified, the organization is resolved server-side from ``imt.profiles``
+and every repository call is scoped by that organization. Rows belonging
+to another organization are indistinguishable from missing rows (404).
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+
+from .service import MonitoringService
+
+
+def build_monitoring_router(service: MonitoringService, auth_context) -> APIRouter:
+    """Build the router; ``auth_context`` returns (user_id, organization_id)."""
+    router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"])
+
+    def _ctx(authorization: str | None, requested_org: str | None) -> str:
+        _, organization_id = auth_context(authorization, requested_org)
+        return organization_id
+
+    @router.get("/overview")
+    async def overview(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        return service.overview(_ctx(authorization, x_organization_id))
+
+    @router.get("/projects")
+    async def list_projects(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        items = service.list_projects(organization_id)
+        return {"organization_id": organization_id, "projects": items, "count": len(items)}
+
+    @router.post("/projects", status_code=201)
+    async def create_project(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=422, detail={"error": "invalid_project"})
+        try:
+            return service.create_project(organization_id, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"error": "invalid_project"}) from exc
+
+    @router.get("/projects/{project_id}")
+    async def get_project(
+        project_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        project = service.get_project(organization_id, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        return project
+
+    @router.get("/indicators")
+    async def list_indicators(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        summaries = service.indicator_summaries(organization_id)
+        return {
+            "organization_id": organization_id,
+            "indicators": summaries,
+            "count": len(summaries),
+        }
+
+    @router.post("/indicators", status_code=201)
+    async def create_indicator(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=422, detail={"error": "invalid_indicator"})
+        try:
+            return service.create_indicator(organization_id, payload)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"error": "invalid_indicator"}) from exc
+
+    @router.get("/observations")
+    async def list_observations(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        items = service.list_observations(organization_id)
+        return {"organization_id": organization_id, "observations": items, "count": len(items)}
+
+    @router.get("/data-sources")
+    async def list_data_sources(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        organization_id = _ctx(authorization, x_organization_id)
+        items = service.list_data_sources(organization_id)
+        return {"organization_id": organization_id, "data_sources": items, "count": len(items)}
+
+    @router.get("/quality")
+    async def quality(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        return service.quality_report(_ctx(authorization, x_organization_id))
+
+    @router.post("/demo/seed")
+    async def seed_demo(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        return service.seed_demo(_ctx(authorization, x_organization_id))
+
+    @router.get("/export/{kind}.csv")
+    async def export_csv(
+        kind: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> Response:
+        organization_id = _ctx(authorization, x_organization_id)
+        try:
+            filename, content = service.export_csv(organization_id, kind)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_export_not_found"}) from exc
+        return Response(
+            content=content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    return router
+
+
+__all__ = ["build_monitoring_router", "JSONResponse"]

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, AlertTriangle, Archive, ClipboardCheck, FileUp, Gauge,
+  Activity, AlertTriangle, Archive, ChartLine, ClipboardCheck, FileUp, Gauge,
   Menu, Network, ShieldCheck, X,
 } from "lucide-react";
 import { apiConfigured } from "@/lib/imt-api";
@@ -17,6 +17,7 @@ const navigation = [
   { href: "/traces", label: "Traçabilité", icon: Network },
   { href: "/integrity", label: "Intégrité", icon: ShieldCheck },
   { href: "/executions", label: "Exécutions", icon: ClipboardCheck },
+  { href: "/monitoring", label: "Monitoring & Evaluation", icon: ChartLine },
   { href: "/demos/metropt-3", label: "Démo MetroPT-3", icon: Archive },
 ];
 

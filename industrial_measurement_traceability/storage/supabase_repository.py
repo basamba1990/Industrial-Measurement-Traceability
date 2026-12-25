@@ -399,3 +399,91 @@ class SupabaseIMTRepository:
                 "WHERE organization_id = %s AND idempotency_key = %s",
                 (import_id, json.dumps(response), organization_id, key),
             )
+
+    # -- monitoring & evaluation (organization-scoped) ----------------------
+    _MONITORING_TABLES = {
+        "projects": ("imt.monitoring_projects", [
+            "id", "organization_id", "code", "name", "description", "region",
+            "start_date", "end_date", "status",
+        ]),
+        "indicators": ("imt.monitoring_indicators", [
+            "id", "organization_id", "project_id", "name", "description", "unit",
+            "target_value", "actual_value", "period", "data_source_id",
+        ]),
+        "observations": ("imt.monitoring_observations", [
+            "id", "organization_id", "indicator_id", "period", "region",
+            "value", "source_id", "notes",
+        ]),
+        "data_sources": ("imt.monitoring_data_sources", [
+            "id", "organization_id", "name", "method", "description",
+        ]),
+        "quality_issues": ("imt.monitoring_quality_issues", [
+            "id", "organization_id", "code", "entity_type", "entity_id",
+            "detail", "severity", "status",
+        ]),
+    }
+
+    def _monitoring_table(self, kind: str) -> tuple[str, list[str]]:
+        if kind not in self._MONITORING_TABLES:
+            raise KeyError(f"unknown monitoring collection: {kind}")
+        return self._MONITORING_TABLES[kind]
+
+    def add_monitoring_rows(
+        self, organization_id: str, kind: str, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        table, columns = self._monitoring_table(kind)
+        if not rows:
+            return []
+        placeholders = ", ".join(["%s"] * len(columns))
+        stored_rows: list[dict[str, Any]] = []
+        with self._cursor() as cur:
+            for row in rows:
+                stored = copy.deepcopy(row)
+                stored.setdefault("id", str(uuid.uuid4()))
+                stored["organization_id"] = organization_id
+                cur.execute(
+                    f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
+                    [stored.get(col) for col in columns],
+                )
+                stored_rows.append(stored)
+        return stored_rows
+
+    def list_monitoring_rows(
+        self, organization_id: str, kind: str
+    ) -> list[dict[str, Any]]:
+        table, _ = self._monitoring_table(kind)
+        with self._cursor() as cur:
+            cur.execute(
+                f"SELECT * FROM {table} WHERE organization_id = %s ORDER BY created_at",
+                (organization_id,),
+            )
+            return self._rows(cur)
+
+    def get_monitoring_row(
+        self, organization_id: str, kind: str, row_id: str
+    ) -> dict[str, Any] | None:
+        table, _ = self._monitoring_table(kind)
+        with self._cursor() as cur:
+            cur.execute(
+                f"SELECT * FROM {table} WHERE organization_id = %s AND id = %s LIMIT 1",
+                (organization_id, row_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def update_monitoring_row(
+        self, organization_id: str, kind: str, row_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        table, columns = self._monitoring_table(kind)
+        updates = {k: v for k, v in fields.items() if k in columns and k not in {"id", "organization_id"}}
+        if not updates:
+            return self.get_monitoring_row(organization_id, kind, row_id)
+        assignments = [f"{key} = %s" for key in updates]
+        values = list(updates.values()) + [organization_id, row_id]
+        with self._cursor() as cur:
+            cur.execute(
+                f"UPDATE {table} SET {', '.join(assignments)} "
+                "WHERE organization_id = %s AND id = %s",
+                values,
+            )
+        return self.get_monitoring_row(organization_id, kind, row_id)

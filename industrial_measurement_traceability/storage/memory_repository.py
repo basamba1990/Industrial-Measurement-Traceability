@@ -34,6 +34,12 @@ class MemoryIMTRepository:
         self.trace_events: dict[str, list[dict[str, Any]]] = {}
         self.trace_receipts: dict[str, dict[str, Any]] = {}
         self.idempotency: dict[tuple[str, str], dict[str, Any]] = {}
+        # Monitoring & Evaluation module (separate business domain).
+        self.monitoring_projects: dict[str, dict[str, Any]] = {}
+        self.monitoring_indicators: dict[str, dict[str, Any]] = {}
+        self.monitoring_observations: dict[str, dict[str, Any]] = {}
+        self.monitoring_data_sources: dict[str, dict[str, Any]] = {}
+        self.monitoring_quality_issues: dict[str, dict[str, Any]] = {}
 
     # -- organizations / profiles (provisioned by backend only) ----------
     def create_organization(self, name: str) -> dict[str, Any]:
@@ -217,3 +223,65 @@ class MemoryIMTRepository:
             row["status"] = "COMPLETED"
             row["import_id"] = import_id
             row["response_json"] = copy.deepcopy(response)
+
+    # -- monitoring & evaluation (organization-scoped) ----------------------
+    def _monitoring_store(self, kind: str) -> dict[str, dict[str, Any]]:
+        stores = {
+            "projects": self.monitoring_projects,
+            "indicators": self.monitoring_indicators,
+            "observations": self.monitoring_observations,
+            "data_sources": self.monitoring_data_sources,
+            "quality_issues": self.monitoring_quality_issues,
+        }
+        if kind not in stores:
+            raise KeyError(f"unknown monitoring collection: {kind}")
+        return stores[kind]
+
+    def add_monitoring_rows(
+        self, organization_id: str, kind: str, rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        store = self._monitoring_store(kind)
+        stored_rows: list[dict[str, Any]] = []
+        with self._lock:
+            for row in rows:
+                stored = copy.deepcopy(row)
+                stored.setdefault("id", str(uuid.uuid4()))
+                stored["organization_id"] = organization_id
+                stored.setdefault("created_at", _now())
+                store[stored["id"]] = stored
+                stored_rows.append(copy.deepcopy(stored))
+            return stored_rows
+
+    def list_monitoring_rows(
+        self, organization_id: str, kind: str
+    ) -> list[dict[str, Any]]:
+        store = self._monitoring_store(kind)
+        with self._lock:
+            rows = [
+                copy.deepcopy(r)
+                for r in store.values()
+                if r["organization_id"] == organization_id
+            ]
+            return sorted(rows, key=lambda r: r.get("created_at", ""))
+
+    def get_monitoring_row(
+        self, organization_id: str, kind: str, row_id: str
+    ) -> dict[str, Any] | None:
+        store = self._monitoring_store(kind)
+        with self._lock:
+            row = store.get(row_id)
+            if row is None or row["organization_id"] != organization_id:
+                return None
+            return copy.deepcopy(row)
+
+    def update_monitoring_row(
+        self, organization_id: str, kind: str, row_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        store = self._monitoring_store(kind)
+        with self._lock:
+            row = store.get(row_id)
+            if row is None or row["organization_id"] != organization_id:
+                return None
+            row.update(copy.deepcopy(fields))
+            row["updated_at"] = _now()
+            return copy.deepcopy(row)
