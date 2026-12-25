@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import csv
 import io
+import math
+from datetime import date
 import uuid
 from typing import Any
 
@@ -58,7 +60,7 @@ class MonitoringService:
         return self._owned(organization_id, "projects", project_id)
 
     def create_project(self, organization_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        status = str(payload.get("status") or "draft")
+        status = str(payload.get("status") or "planned")
         if status not in PROJECT_STATUSES:
             raise ValueError(f"invalid project status: {status}")
         row = {
@@ -72,6 +74,15 @@ class MonitoringService:
             "status": status,
             "is_demo": False,
         }
+        row["manager"] = payload.get("manager")
+        for field in ("start_date", "end_date"):
+            if row[field] is not None:
+                try:
+                    row[field] = date.fromisoformat(str(row[field])).isoformat()
+                except ValueError as exc:
+                    raise ValueError("invalid project date") from exc
+        if row["start_date"] and row["end_date"] and row["end_date"] < row["start_date"]:
+            raise ValueError("end_date precedes start_date")
         if not row["name"]:
             raise ValueError("project name is required")
         return self.repository.add_monitoring_rows(organization_id, "projects", [row])[0]
@@ -94,32 +105,118 @@ class MonitoringService:
             "actual_value": payload.get("actual_value"),
             "period": payload.get("period"),
             "data_source_id": payload.get("data_source_id"),
+            "category": payload.get("category"),
+            "periodicity": payload.get("periodicity"),
+            "method": payload.get("method"),
+            "direction": payload.get("direction", "higher"),
             "is_demo": False,
         }
         if not row["name"]:
             raise ValueError("indicator name is required")
+        source_id = row["data_source_id"]
+        if source_id is not None and self._owned(organization_id, "data_sources", str(source_id)) is None:
+            raise KeyError("data source not found in organization")
+        if row["direction"] == "higher_is_better":
+            row["direction"] = "higher"
+        if row["direction"] not in ("higher", "lower_is_better"):
+            raise ValueError("invalid indicator direction")
+        for field in ("target_value", "actual_value"):
+            if row[field] is not None:
+                try:
+                    row[field] = float(row[field])
+                    if not math.isfinite(row[field]):
+                        raise ValueError("invalid indicator value")
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("invalid indicator value") from exc
         return self.repository.add_monitoring_rows(organization_id, "indicators", [row])[0]
 
-    def indicator_summaries(self, organization_id: str) -> list[dict[str, Any]]:
+    def indicator_summaries(self, organization_id: str, period: str | None = None) -> list[dict[str, Any]]:
         data = self._dataset(organization_id)
-        return [
-            summarize_indicator(
-                indicator,
-                [o for o in data["observations"] if o.get("indicator_id") == indicator.get("id")],
-            )
-            for indicator in data["indicators"]
-        ]
+        summaries = []
+        for indicator in data["indicators"]:
+            own_observations = [o for o in data["observations"] if o.get("indicator_id") == indicator.get("id")]
+            if period:
+                observations_in_period = [o for o in own_observations if o.get("period") == period]
+                if not observations_in_period and indicator.get("period") != period:
+                    continue
+                if observations_in_period:
+                    own_observations = observations_in_period
+            summaries.append(summarize_indicator(indicator, own_observations))
+        return summaries
 
     # -- observations / sources ---------------------------------------------
-    def list_observations(self, organization_id: str) -> list[dict[str, Any]]:
-        return self._list(organization_id, "observations")
+    def list_observations(
+        self, organization_id: str, indicator_id: str | None = None,
+        period: str | None = None, region: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = self._list(organization_id, "observations")
+        if indicator_id:
+            rows = [row for row in rows if row.get("indicator_id") == indicator_id]
+        if period:
+            rows = [row for row in rows if row.get("period") == period]
+        if region:
+            rows = [row for row in rows if row.get("region") == region]
+        return rows
 
     def list_data_sources(self, organization_id: str) -> list[dict[str, Any]]:
         return self._list(organization_id, "data_sources")
 
+    def create_data_source(self, organization_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("source name required")
+        row = {"id": str(uuid.uuid4()), "name": name, "method": payload.get("method"),
+               "description": payload.get("description"), "is_demo": False}
+        return self.repository.add_monitoring_rows(organization_id, "data_sources", [row])[0]
+
+    def create_observation(self, organization_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        indicator_id = str(payload.get("indicator_id") or "")
+        if not indicator_id or self._owned(organization_id, "indicators", indicator_id) is None:
+            raise KeyError("indicator not found")
+        value = payload.get("value")
+        if value is not None:
+            try:
+                value = float(value)
+                if not math.isfinite(value):
+                    raise ValueError("observation value must be finite")
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("invalid observation value") from exc
+        source_id = payload.get("source_id")
+        if source_id is not None and self._owned(organization_id, "data_sources", str(source_id)) is None:
+            raise KeyError("data source not found in organization")
+        period = payload.get("period")
+        if period is not None and (not isinstance(period, str) or not period.strip()):
+            raise ValueError("invalid period")
+        row = {"id": str(uuid.uuid4()), "indicator_id": indicator_id, "period": period,
+               "region": payload.get("region"), "value": value, "source_id": payload.get("source_id"),
+               "notes": payload.get("notes"), "is_demo": False}
+        return self.repository.add_monitoring_rows(organization_id, "observations", [row])[0]
+
     # -- analysis -------------------------------------------------------------
-    def overview(self, organization_id: str) -> dict[str, Any]:
+    def overview(self, organization_id: str, project_id: str | None = None, region: str | None = None, period: str | None = None) -> dict[str, Any]:
         data = self._dataset(organization_id)
+        if project_id:
+            data["projects"] = [p for p in data["projects"] if p.get("id") == project_id]
+        if region:
+            data["projects"] = [p for p in data["projects"] if p.get("region") == region]
+        project_ids = {p.get("id") for p in data["projects"]}
+        observation_indicator_ids = {
+            o.get("indicator_id") for o in data["observations"]
+            if not period or o.get("period") == period
+        }
+        data["indicators"] = [
+            i for i in data["indicators"]
+            if i.get("project_id") in project_ids
+            and (not period or i.get("period") == period or i.get("id") in observation_indicator_ids)
+        ]
+        indicator_ids = {i.get("id") for i in data["indicators"]}
+        data["observations"] = [o for o in data["observations"] if o.get("indicator_id") in indicator_ids and (not period or o.get("period") == period)]
+        source_ids = {
+            source_id for item in data["indicators"] for source_id in (item.get("data_source_id"),)
+            if source_id
+        }
+        source_ids.update(o.get("source_id") for o in data["observations"] if o.get("source_id"))
+        data["data_sources"] = [source for source in data["data_sources"] if source.get("id") in source_ids]
         projects = [
             project_overview(p, data["indicators"], data["observations"])
             for p in data["projects"]
@@ -143,8 +240,20 @@ class MonitoringService:
             ),
         }
 
-    def quality_report(self, organization_id: str) -> dict[str, Any]:
+    def quality_report(self, organization_id: str, project_id: str | None = None, region: str | None = None, period: str | None = None) -> dict[str, Any]:
         data = self._dataset(organization_id)
+        if project_id or region:
+            projects = [p for p in data["projects"] if (not project_id or p.get("id") == project_id) and (not region or p.get("region") == region)]
+            ids = {p.get("id") for p in projects}
+            data["indicators"] = [i for i in data["indicators"] if i.get("project_id") in ids]
+        if period:
+            observed_ids = {o.get("indicator_id") for o in data["observations"] if o.get("period") == period}
+            data["indicators"] = [
+                i for i in data["indicators"]
+                if i.get("period") == period or i.get("id") in observed_ids
+            ]
+            ids = {i.get("id") for i in data["indicators"]}
+            data["observations"] = [o for o in data["observations"] if o.get("indicator_id") in ids and o.get("period") == period]
         detected = detect_quality_issues(
             data["indicators"], data["observations"], data["data_sources"]
         )
@@ -162,6 +271,25 @@ class MonitoringService:
         if any(p.get("is_demo") for p in existing):
             return {"organization_id": organization_id, "seeded": False, "reason": "demo_already_seeded"}
         dataset = build_demo_dataset()
+        # IDs in the template are valid UUIDs; namespace them by organization so
+        # seeding the same fixture in two organizations cannot collide globally.
+        namespace = uuid.UUID(str(organization_id))
+        id_map = {
+            row["id"]: str(uuid.uuid5(namespace, row["id"]))
+            for kind in ("projects", "data_sources", "indicators", "observations")
+            for row in dataset[kind]
+        }
+        references = {
+            "indicators": ("project_id", "data_source_id"),
+            "observations": ("indicator_id", "source_id"),
+        }
+        for kind, rows in dataset.items():
+            for row in rows:
+                if row.get("id") in id_map:
+                    row["id"] = id_map[row["id"]]
+                for field in references.get(kind, ()):
+                    if row.get(field) in id_map:
+                        row[field] = id_map[row[field]]
         counts: dict[str, int] = {}
         for kind in ("projects", "data_sources", "indicators", "observations"):
             rows = []
@@ -194,7 +322,8 @@ class MonitoringService:
         elif kind == "data_sources":
             columns = ["id", "name", "method", "description", "is_demo"]
         elif kind == "quality_issues":
-            columns = ["id", "code", "entity_type", "entity_id", "detail", "severity", "status", "is_demo"]
+            columns = ["id", "code", "entity_type", "entity_id", "detail", "severity", "status",
+                       "project_id", "indicator_id", "period", "region", "observation_ids", "is_demo"]
         else:
             raise KeyError(f"unknown monitoring collection: {kind}")
         rows = self._list(organization_id, kind)

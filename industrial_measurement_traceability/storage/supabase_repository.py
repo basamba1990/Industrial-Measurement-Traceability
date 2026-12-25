@@ -404,22 +404,24 @@ class SupabaseIMTRepository:
     _MONITORING_TABLES = {
         "projects": ("imt.monitoring_projects", [
             "id", "organization_id", "code", "name", "description", "region",
-            "start_date", "end_date", "status",
+            "start_date", "end_date", "status", "manager", "is_demo",
         ]),
         "indicators": ("imt.monitoring_indicators", [
             "id", "organization_id", "project_id", "name", "description", "unit",
-            "target_value", "actual_value", "period", "data_source_id",
+            "target_value", "actual_value", "period", "data_source_id", "category",
+            "periodicity", "method", "direction", "is_demo",
         ]),
         "observations": ("imt.monitoring_observations", [
             "id", "organization_id", "indicator_id", "period", "region",
-            "value", "source_id", "notes",
+            "value", "source_id", "notes", "is_demo",
         ]),
         "data_sources": ("imt.monitoring_data_sources", [
-            "id", "organization_id", "name", "method", "description",
+            "id", "organization_id", "name", "method", "description", "is_demo",
         ]),
         "quality_issues": ("imt.monitoring_quality_issues", [
             "id", "organization_id", "code", "entity_type", "entity_id",
-            "detail", "severity", "status",
+            "detail", "severity", "status", "project_id", "indicator_id",
+            "period", "region", "observation_ids", "is_demo",
         ]),
     }
 

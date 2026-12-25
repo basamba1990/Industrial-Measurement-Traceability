@@ -10,33 +10,42 @@ metrology measurements; nothing here touches the import/trace pipeline.
 from __future__ import annotations
 
 import statistics
+import math
 from collections import Counter, defaultdict
 from typing import Any
 
-PROJECT_STATUSES = ("draft", "active", "suspended", "completed", "closed")
+PROJECT_STATUSES = ("planned", "active", "completed", "suspended")
 ISSUE_CODES = (
     "missing_value",
     "duplicate_observation",
     "invalid_format",
     "inconsistent_value",
     "achievement_over_100",
+    "negative_value",
+    "missing_source",
 )
 
 
 def achievement_rate(target: float | None, actual: float | None) -> float | None:
     """Return actual/target as a percentage, or None when not computable."""
-    if target is None or actual is None:
+    try:
+        target, actual = float(target), float(actual)
+        if not math.isfinite(target) or not math.isfinite(actual) or target == 0:
+            return None
+        return round(actual / target * 100.0, 2)
+    except (TypeError, ValueError, OverflowError):
         return None
-    if target == 0:
-        return None
-    return round(actual / target * 100.0, 2)
 
 
 def gap(target: float | None, actual: float | None) -> float | None:
     """Return actual - target, or None when either side is missing."""
-    if target is None or actual is None:
+    try:
+        target, actual = float(target), float(actual)
+        if not math.isfinite(target) or not math.isfinite(actual):
+            return None
+        return round(actual - target, 4)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return round(actual - target, 4)
 
 
 def achievement_band(rate: float | None) -> str:
@@ -56,15 +65,41 @@ def summarize_indicator(indicator: dict[str, Any], observations: list[dict[str, 
     """Combine an indicator definition with its observations into a summary."""
     target = indicator.get("target_value")
     actual = indicator.get("actual_value")
-    rate = achievement_rate(target, actual)
+    period = indicator.get("period")
+    if observations:
+        latest = max(
+            observations,
+            key=lambda obs: (
+                str(obs.get("observation_date") or obs.get("period") or ""),
+                str(obs.get("created_at") or ""),
+            ),
+        )
+        actual = latest.get("value")
+        period = latest.get("period") or period
+    direction = indicator.get("direction", "higher")
+    if direction == "lower_is_better":
+        try:
+            t, a = float(target), float(actual)
+            rate = round(t / a * 100.0, 2) if math.isfinite(t) and math.isfinite(a) and t != 0 and a != 0 else None
+        except (TypeError, ValueError, OverflowError):
+            rate = None
+    else:
+        rate = achievement_rate(target, actual)
     return {
         "indicator_id": indicator.get("id"),
         "project_id": indicator.get("project_id"),
         "name": indicator.get("name"),
+        "description": indicator.get("description"),
+        "category": indicator.get("category"),
         "unit": indicator.get("unit"),
-        "period": indicator.get("period"),
+        "periodicity": indicator.get("periodicity"),
+        "method": indicator.get("method"),
+        "data_source_id": indicator.get("data_source_id"),
+        "is_demo": indicator.get("is_demo", False),
+        "period": period,
         "target_value": target,
         "actual_value": actual,
+        "direction": direction,
         "gap": gap(target, actual),
         "achievement_rate": rate,
         "achievement_band": achievement_band(rate),
@@ -73,8 +108,16 @@ def summarize_indicator(indicator: dict[str, Any], observations: list[dict[str, 
     }
 
 
+def _finite(value: Any) -> bool:
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def descriptive_stats(values: list[float]) -> dict[str, Any]:
     """Descriptive statistics for a numeric series (empty-safe)."""
+    values = [float(v) for v in values if _finite(v)]
     if not values:
         return {"count": 0, "min": None, "max": None, "mean": None, "median": None, "stdev": None}
     return {
@@ -95,7 +138,7 @@ def detect_quality_issues(
     """Detect data-quality anomalies; mirrors the monitoring_quality_issues table."""
     issues: list[dict[str, Any]] = []
 
-    def add(code: str, entity: str, entity_id: Any, detail: str, severity: str = "warning") -> None:
+    def add(code: str, entity: str, entity_id: Any, detail: str, severity: str = "warning", **context: Any) -> None:
         issues.append(
             {
                 "code": code,
@@ -104,38 +147,52 @@ def detect_quality_issues(
                 "detail": detail,
                 "severity": severity,
                 "status": "open",
+                **context,
             }
         )
 
     indicator_ids = {i.get("id") for i in indicators}
     source_ids = {s.get("id") for s in data_sources}
+    observations_by_indicator: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for observation in observations:
+        observations_by_indicator[observation.get("indicator_id")].append(observation)
 
     for indicator in indicators:
-        if indicator.get("target_value") is None or indicator.get("actual_value") is None:
+        own_observations = observations_by_indicator.get(indicator.get("id"), [])
+        summary = summarize_indicator(indicator, own_observations)
+        actual = summary["actual_value"]
+        if indicator.get("target_value") is None or actual is None:
             add("missing_value", "indicator", indicator.get("id"),
                 "Valeur cible ou valeur réalisée manquante.")
-        rate = achievement_rate(indicator.get("target_value"), indicator.get("actual_value"))
-        if rate is not None and rate > 100:
+        direction = indicator.get("direction", "higher")
+        rate = summary["achievement_rate"]
+        if rate is not None and rate > 100 and direction != "lower_is_better":
             add("achievement_over_100", "indicator", indicator.get("id"),
-                f"Taux d'atteinte supérieur à 100 % ({rate} %).")
+                f"Taux d'atteinte supérieur à 100 % ({rate} %).",
+                project_id=indicator.get("project_id"), period=indicator.get("period"))
 
     seen_keys: Counter[tuple[Any, ...]] = Counter()
     for obs in observations:
         if obs.get("value") is None:
             add("missing_value", "observation", obs.get("id"),
-                "Observation sans valeur numérique.")
+                "Observation sans valeur numérique.", indicator_id=obs.get("indicator_id"), period=obs.get("period"))
+        elif not _finite(obs.get("value")):
+            add("invalid_format", "observation", obs.get("id"), "Valeur non numérique ou non finie.", severity="error", indicator_id=obs.get("indicator_id"), period=obs.get("period"))
+        elif float(obs["value"]) < 0:
+            add("negative_value", "observation", obs.get("id"), "Valeur négative conservée sans correction.", severity="error", indicator_id=obs.get("indicator_id"), period=obs.get("period"))
+        if not obs.get("source_id") or obs.get("source_id") not in source_ids:
+            add("missing_source", "observation", obs.get("id"), "Source de données absente ou inconnue.", severity="warning", indicator_id=obs.get("indicator_id"), period=obs.get("period"))
         if obs.get("indicator_id") not in indicator_ids:
             add("inconsistent_value", "observation", obs.get("id"),
                 "Observation rattachée à un indicateur inconnu.", severity="error")
-        if obs.get("source_id") is not None and obs.get("source_id") not in source_ids:
-            add("inconsistent_value", "observation", obs.get("id"),
-                "Observation rattachée à une source de données inconnue.", severity="error")
         seen_keys[(obs.get("indicator_id"), obs.get("period"), obs.get("region"))] += 1
 
     for (indicator_id, period, region), count in seen_keys.items():
         if count > 1:
+            matches = [o for o in observations if (o.get("indicator_id"), o.get("period"), o.get("region")) == (indicator_id, period, region)]
             add("duplicate_observation", "indicator", indicator_id,
-                f"{count} observations pour la période {period!r} et la région {region!r}.")
+                f"{count} observations pour la période {period!r} et la région {region!r}.",
+                observation_ids=[o.get("id") for o in matches], indicator_id=indicator_id, period=period, region=region)
 
     for source in data_sources:
         method = (source.get("method") or "").strip()
@@ -188,7 +245,13 @@ def regional_comparison(
     rows: list[dict[str, Any]] = []
     for region, items in sorted(by_region.items()):
         rates = [
-            r for r in (achievement_rate(i.get("target_value"), i.get("actual_value")) for i in items)
+            r for r in (
+                summarize_indicator(
+                    i,
+                    [o for o in observations if o.get("indicator_id") == i.get("id")],
+                )["achievement_rate"]
+                for i in items
+            )
             if r is not None
         ]
         rows.append(

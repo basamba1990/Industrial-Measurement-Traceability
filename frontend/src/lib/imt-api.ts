@@ -502,6 +502,7 @@ export interface MonitoringProject {
   start_date: string | null;
   end_date: string | null;
   status: string;
+  manager?: string | null;
   is_demo?: boolean;
 }
 
@@ -509,7 +510,13 @@ export interface MonitoringIndicatorSummary {
   indicator_id: string | null;
   project_id: string | null;
   name: string;
+  description?: string | null;
+  category?: string | null;
   unit: string | null;
+  direction?: "higher" | "lower_is_better";
+  periodicity?: string | null;
+  method?: string | null;
+  data_source_id?: string | null;
   period: string | null;
   target_value: number | null;
   actual_value: number | null;
@@ -554,8 +561,16 @@ export interface MonitoringOverview {
   }>;
 }
 
-export async function getMonitoringOverview(accessToken: string): Promise<MonitoringOverview> {
-  return apiFetch<MonitoringOverview>("/api/v1/monitoring/overview", accessToken);
+export async function getMonitoringOverview(
+  accessToken: string,
+  filters: { project_id?: string; region?: string; period?: string } = {},
+): Promise<MonitoringOverview> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value);
+  }
+  const query = params.size ? `?${params.toString()}` : "";
+  return apiFetch<MonitoringOverview>(`/api/v1/monitoring/overview${query}`, accessToken);
 }
 
 export async function listMonitoringProjects(accessToken: string): Promise<MonitoringProject[]> {
@@ -568,7 +583,7 @@ export async function listMonitoringProjects(accessToken: string): Promise<Monit
 
 export async function createMonitoringProject(
   accessToken: string,
-  payload: { code?: string; name: string; region?: string; status?: string },
+  payload: { code?: string; name: string; description?: string; region?: string; start_date?: string; end_date?: string; manager?: string; status?: string },
 ): Promise<MonitoringProject> {
   return apiFetch<MonitoringProject>("/api/v1/monitoring/projects", accessToken, {
     method: "POST",
@@ -585,6 +600,64 @@ export async function listMonitoringIndicators(
     accessToken,
   );
   return data.indicators ?? [];
+}
+
+export interface MonitoringDataSource {
+  id: string;
+  name: string;
+  method?: string | null;
+  description?: string | null;
+  is_demo?: boolean;
+}
+
+export interface MonitoringObservation {
+  id: string;
+  indicator_id: string;
+  period: string | null;
+  region: string | null;
+  value: number | null;
+  source_id: string | null;
+  notes: string | null;
+  is_demo?: boolean;
+}
+
+async function monitoringPost<T>(path: string, accessToken: string, payload: unknown): Promise<T> {
+  return apiFetch<T>(path, accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createMonitoringIndicator(accessToken: string, payload: {
+  project_id: string; name: string; description?: string; category?: string; unit?: string;
+  target_value?: number | null; actual_value?: number | null; period?: string;
+  periodicity?: string; method?: string; data_source_id?: string;
+  direction?: "higher" | "lower_is_better";
+}): Promise<MonitoringIndicatorSummary> {
+  return monitoringPost("/api/v1/monitoring/indicators", accessToken, payload);
+}
+
+export async function listMonitoringDataSources(accessToken: string): Promise<MonitoringDataSource[]> {
+  const data = await apiFetch<{ data_sources: MonitoringDataSource[] }>("/api/v1/monitoring/data-sources", accessToken);
+  return data.data_sources ?? [];
+}
+
+export async function createMonitoringDataSource(accessToken: string, payload: {
+  name: string; method?: string; description?: string;
+}): Promise<MonitoringDataSource> {
+  return monitoringPost("/api/v1/monitoring/data-sources", accessToken, payload);
+}
+
+export async function listMonitoringObservations(accessToken: string): Promise<MonitoringObservation[]> {
+  const data = await apiFetch<{ observations: MonitoringObservation[] }>("/api/v1/monitoring/observations", accessToken);
+  return data.observations ?? [];
+}
+
+export async function createMonitoringObservation(accessToken: string, payload: {
+  indicator_id: string; period?: string; region?: string; value: number | null; source_id?: string; notes?: string;
+}): Promise<MonitoringObservation> {
+  return monitoringPost("/api/v1/monitoring/observations", accessToken, payload);
 }
 
 export async function getMonitoringQuality(accessToken: string): Promise<{
@@ -610,6 +683,9 @@ const MONITORING_ERRORS: Record<string, string> = {
   monitoring_export_not_found: "Export introuvable pour votre organisation.",
   invalid_project: "Projet invalide : vérifiez le nom et le statut.",
   invalid_indicator: "Indicateur invalide : vérifiez le nom et les valeurs.",
+  invalid_observation: "Observation invalide : vérifiez la période, la valeur et la source.",
+  invalid_data_source: "Source invalide : un nom est requis.",
+  monitoring_indicator_not_found: "Indicateur introuvable ou non accessible pour votre organisation.",
 };
 
 export function monitoringErrorMessage(error: unknown): string {

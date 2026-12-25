@@ -27,8 +27,9 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
     async def overview(
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        project_id: str | None = None, region: str | None = None, period: str | None = None,
     ) -> dict[str, Any]:
-        return service.overview(_ctx(authorization, x_organization_id))
+        return service.overview(_ctx(authorization, x_organization_id), project_id, region, period)
 
     @router.get("/projects")
     async def list_projects(
@@ -70,9 +71,15 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
     async def list_indicators(
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        project_id: str | None = None, region: str | None = None, period: str | None = None,
     ) -> dict[str, Any]:
         organization_id = _ctx(authorization, x_organization_id)
-        summaries = service.indicator_summaries(organization_id)
+        summaries = service.indicator_summaries(organization_id, period)
+        if project_id: summaries = [i for i in summaries if i.get("project_id") == project_id]
+        if period: summaries = [i for i in summaries if i.get("period") == period]
+        if region:
+            projects = {p["id"] for p in service.list_projects(organization_id) if p.get("region") == region}
+            summaries = [i for i in summaries if i.get("project_id") in projects]
         return {
             "organization_id": organization_id,
             "indicators": summaries,
@@ -100,10 +107,18 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
     async def list_observations(
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        indicator_id: str | None = None, period: str | None = None, region: str | None = None,
     ) -> dict[str, Any]:
         organization_id = _ctx(authorization, x_organization_id)
-        items = service.list_observations(organization_id)
+        items = service.list_observations(organization_id, indicator_id, period, region)
         return {"organization_id": organization_id, "observations": items, "count": len(items)}
+
+    @router.post("/observations", status_code=201)
+    async def create_observation(request: Request, authorization: str | None = Header(default=None), x_organization_id: str | None = Header(default=None, alias="X-Organization-Id")) -> dict[str, Any]:
+        payload = await request.json()
+        try: return service.create_observation(_ctx(authorization, x_organization_id), payload)
+        except KeyError as exc: raise HTTPException(status_code=404, detail={"error": "monitoring_indicator_not_found"}) from exc
+        except ValueError as exc: raise HTTPException(status_code=422, detail={"error": "invalid_observation"}) from exc
 
     @router.get("/data-sources")
     async def list_data_sources(
@@ -114,12 +129,18 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
         items = service.list_data_sources(organization_id)
         return {"organization_id": organization_id, "data_sources": items, "count": len(items)}
 
+    @router.post("/data-sources", status_code=201)
+    async def create_data_source(request: Request, authorization: str | None = Header(default=None), x_organization_id: str | None = Header(default=None, alias="X-Organization-Id")) -> dict[str, Any]:
+        try: return service.create_data_source(_ctx(authorization, x_organization_id), await request.json())
+        except ValueError as exc: raise HTTPException(status_code=422, detail={"error": "invalid_data_source"}) from exc
+
     @router.get("/quality")
     async def quality(
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        project_id: str | None = None, region: str | None = None, period: str | None = None,
     ) -> dict[str, Any]:
-        return service.quality_report(_ctx(authorization, x_organization_id))
+        return service.quality_report(_ctx(authorization, x_organization_id), project_id, region, period)
 
     @router.post("/demo/seed")
     async def seed_demo(

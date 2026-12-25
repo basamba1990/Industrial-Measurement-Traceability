@@ -16,6 +16,7 @@ from industrial_measurement_traceability.monitoring.core import (
     descriptive_stats,
     detect_quality_issues,
     gap,
+    summarize_indicator,
 )
 from industrial_measurement_traceability.monitoring.demo_data import build_demo_dataset
 from industrial_measurement_traceability.storage.memory_repository import MemoryIMTRepository
@@ -53,6 +54,15 @@ class MonitoringCoreTests(unittest.TestCase):
         self.assertEqual(gap(100, 80), -20)
         self.assertEqual(gap(None, 80), None)
 
+    def test_directional_ratio_and_invalid_numbers(self):
+        base = {"id": "i", "target_value": 10, "actual_value": 5, "direction": "lower_is_better"}
+        self.assertEqual(summarize_indicator(base, [])["achievement_rate"], 200.0)
+        self.assertEqual(summarize_indicator(base, [])["direction"], "lower_is_better")
+        base["actual_value"] = 0
+        self.assertIsNone(summarize_indicator(base, [])["achievement_rate"])
+        base.update(target_value=0, actual_value=2)
+        self.assertIsNone(summarize_indicator(base, [])["achievement_rate"])
+
     def test_achievement_bands(self):
         self.assertEqual(achievement_band(None), "unknown")
         self.assertEqual(achievement_band(105), "reached")
@@ -76,6 +86,8 @@ class MonitoringCoreTests(unittest.TestCase):
         self.assertIn("missing_value", codes)
         self.assertIn("duplicate_observation", codes)
         self.assertIn("achievement_over_100", codes)
+        self.assertIn("negative_value", codes)
+        self.assertIn("missing_source", codes)
 
 
 class MonitoringApiTests(unittest.TestCase):
@@ -90,14 +102,19 @@ class MonitoringApiTests(unittest.TestCase):
         seeded = self.client.post("/api/v1/monitoring/demo/seed", headers=auth("token-a"))
         self.assertEqual(seeded.status_code, 200, seeded.text)
         self.assertTrue(seeded.json()["seeded"])
+        for endpoint, key in (("projects", "projects"), ("indicators", "indicators"), ("observations", "observations"), ("data-sources", "data_sources")):
+            rows = self.client.get(f"/api/v1/monitoring/{endpoint}", headers=auth("token-a")).json()[key]
+            self.assertTrue(rows)
+            self.assertTrue(all(row.get("is_demo") is True for row in rows))
 
         overview = self.client.get("/api/v1/monitoring/overview", headers=auth("token-a"))
         self.assertEqual(overview.status_code, 200, overview.text)
         body = overview.json()
-        self.assertEqual(body["project_count"], 3)
-        self.assertEqual(body["indicator_count"], 6)
+        self.assertEqual(body["project_count"], 1)
+        self.assertEqual(body["indicator_count"], 4)
         self.assertIsNotNone(body["mean_achievement_rate"])
-        self.assertEqual(len(body["regional_comparison"]), 3)
+        self.assertEqual(len(body["regional_comparison"]), 1)
+        self.assertEqual(self.client.get("/api/v1/monitoring/projects", headers=auth("token-a")).json()["projects"][0]["code"], "DEMO-RIZ-001")
 
         again = self.client.post("/api/v1/monitoring/demo/seed", headers=auth("token-a"))
         self.assertFalse(again.json()["seeded"])
@@ -107,6 +124,14 @@ class MonitoringApiTests(unittest.TestCase):
         projects_b = self.client.get("/api/v1/monitoring/projects", headers=auth("token-b"))
         self.assertEqual(projects_b.status_code, 200)
         self.assertEqual(projects_b.json()["count"], 0)
+
+        seed_b = self.client.post("/api/v1/monitoring/demo/seed", headers=auth("token-b"))
+        self.assertTrue(seed_b.json()["seeded"])
+        project_a = self.client.get("/api/v1/monitoring/projects", headers=auth("token-a")).json()["projects"][0]
+        project_b = self.client.get("/api/v1/monitoring/projects", headers=auth("token-b")).json()["projects"][0]
+        self.assertNotEqual(project_a["id"], project_b["id"])
+        indicator_b = self.client.get("/api/v1/monitoring/indicators", headers=auth("token-b")).json()["indicators"][0]
+        self.assertEqual(indicator_b["project_id"], project_b["id"])
 
         # A project created by org A is invisible (404) to org B.
         created = self.client.post(
@@ -155,6 +180,58 @@ class MonitoringApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_observation_source_creation_negative_and_invalid_values(self):
+        p = self.client.post("/api/v1/monitoring/projects", headers=auth("token-a"), json={"name":"P"}).json()
+        i = self.client.post("/api/v1/monitoring/indicators", headers=auth("token-a"), json={"project_id":p["id"],"name":"I"}).json()
+        src = self.client.post("/api/v1/monitoring/data-sources", headers=auth("token-a"), json={"name":"S","method":"survey"}).json()
+        obs = self.client.post("/api/v1/monitoring/observations", headers=auth("token-a"), json={"indicator_id":i["id"],"value":-2,"source_id":src["id"],"period":"2026"})
+        self.assertEqual(obs.status_code, 201, obs.text)
+        self.assertEqual(obs.json()["value"], -2.0)
+        for value in ("NaN", "Infinity", "-Infinity", "abc"):
+            r = self.client.post("/api/v1/monitoring/observations", headers=auth("token-a"), json={"indicator_id":i["id"],"value":value})
+            self.assertEqual(r.status_code, 422, r.text)
+
+    def test_persisted_observations_drive_summaries_and_period_filters(self):
+        project = self.client.post("/api/v1/monitoring/projects", headers=auth("token-a"), json={"name": "P", "region": "Nord"}).json()
+        indicator = self.client.post("/api/v1/monitoring/indicators", headers=auth("token-a"), json={
+            "project_id": project["id"], "name": "I", "target_value": 10, "period": "2026-S2",
+        }).json()
+        observation = self.client.post("/api/v1/monitoring/observations", headers=auth("token-a"), json={
+            "indicator_id": indicator["id"], "period": "2026-S1", "region": "Nord", "value": 5,
+        })
+        self.assertEqual(observation.status_code, 201, observation.text)
+        summary = self.client.get("/api/v1/monitoring/indicators?period=2026-S1", headers=auth("token-a")).json()
+        self.assertEqual(summary["count"], 1)
+        self.assertEqual(summary["indicators"][0]["actual_value"], 5.0)
+        self.assertEqual(summary["indicators"][0]["achievement_rate"], 50.0)
+        overview = self.client.get(f"/api/v1/monitoring/overview?project_id={project['id']}&region=Nord&period=2026-S1", headers=auth("token-a")).json()
+        self.assertEqual(overview["project_count"], 1)
+        self.assertEqual(overview["indicator_count"], 1)
+        self.assertEqual(overview["observation_count"], 1)
+        observations = self.client.get("/api/v1/monitoring/observations?period=2026-S1&region=Nord", headers=auth("token-a")).json()
+        self.assertEqual(observations["count"], 1)
+
+    def test_lower_is_better_uses_direction_in_dashboard(self):
+        project = self.client.post("/api/v1/monitoring/projects", headers=auth("token-a"), json={"name": "P"}).json()
+        created = self.client.post("/api/v1/monitoring/indicators", headers=auth("token-a"), json={
+            "project_id": project["id"], "name": "Délai", "target_value": 10,
+            "actual_value": 5, "direction": "lower_is_better",
+        }).json()
+        summary = self.client.get("/api/v1/monitoring/indicators", headers=auth("token-a")).json()
+        indicator = summary["indicators"][0]
+        self.assertEqual(created["direction"], "lower_is_better")
+        self.assertEqual(indicator["direction"], "lower_is_better")
+        self.assertEqual(indicator["achievement_rate"], 200.0)
+
+    def test_cross_organization_source_references_rejected(self):
+        foreign = self.client.post("/api/v1/monitoring/data-sources", headers=auth("token-b"), json={"name":"B"}).json()
+        p = self.client.post("/api/v1/monitoring/projects", headers=auth("token-a"), json={"name":"P"}).json()
+        ind = self.client.post("/api/v1/monitoring/indicators", headers=auth("token-a"), json={"project_id":p["id"],"name":"I","data_source_id":foreign["id"]})
+        self.assertEqual(ind.status_code, 404)
+        ind_id = self.client.post("/api/v1/monitoring/indicators", headers=auth("token-a"), json={"project_id":p["id"],"name":"I"}).json()["id"]
+        obs = self.client.post("/api/v1/monitoring/observations", headers=auth("token-a"), json={"indicator_id":ind_id,"source_id":foreign["id"],"value":1})
+        self.assertEqual(obs.status_code, 404)
+
     def test_quality_endpoint_reports_demo_anomalies(self):
         self.client.post("/api/v1/monitoring/demo/seed", headers=auth("token-a"))
         quality = self.client.get("/api/v1/monitoring/quality", headers=auth("token-a"))
@@ -173,7 +250,9 @@ class MonitoringApiTests(unittest.TestCase):
         projects_export = self.client.get(
             "/api/v1/monitoring/export/projects.csv", headers=auth("token-a")
         )
-        self.assertIn("DEMO-AGRO-01", projects_export.text)
+        self.assertIn("DEMO-RIZ-001", projects_export.text)
+        export_b = self.client.get("/api/v1/monitoring/export/projects.csv", headers=auth("token-b"))
+        self.assertNotIn("DEMO-RIZ-001", export_b.text)
 
     def test_unknown_export_kind_is_404(self):
         response = self.client.get("/api/v1/monitoring/export/nope.csv", headers=auth("token-a"))
