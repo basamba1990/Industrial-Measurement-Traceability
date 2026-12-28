@@ -70,6 +70,15 @@ class MemoryIMTRepository:
                     return copy.deepcopy(profile)
             return None
 
+    def profile_for_user_organization(self, user_id: str, organization_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for profile in self.profiles:
+                if (profile["user_id"] == str(user_id)
+                        and profile["organization_id"] == str(organization_id)
+                        and profile["is_active"]):
+                    return copy.deepcopy(profile)
+            return None
+
     def organizations_for_user(self, user_id: str) -> list[str]:
         with self._lock:
             return [

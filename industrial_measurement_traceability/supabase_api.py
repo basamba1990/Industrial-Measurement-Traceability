@@ -244,6 +244,18 @@ class SupabaseImportService:
             raise HTTPException(status_code=400, detail={"error": "organization_id_required"})
         return organizations[0]
 
+    def require_write(self, user_id: str, organization_id: str) -> None:
+        """Require an active tenant profile with a role allowed to mutate data."""
+        lookup = getattr(self.repository, "profile_for_user_organization", None)
+        profile = lookup(user_id, organization_id) if callable(lookup) else None
+        if not profile:
+            raise HTTPException(status_code=403, detail={"error": "organization_not_authorized"})
+        role = profile.get("role")
+        if role not in {"owner", "admin", "member", "viewer"}:
+            raise HTTPException(status_code=403, detail={"error": "invalid_organization_role"})
+        if role == "viewer":
+            raise HTTPException(status_code=403, detail={"error": "insufficient_permissions"})
+
     def _owned_import(self, organization_id: str, import_id: str) -> dict[str, Any]:
         row = self.repository.get_import(organization_id, import_id)
         if row is None:
@@ -662,7 +674,7 @@ def create_supabase_app(
     # server-side organization resolution as the imports surface.
     monitoring_service = MonitoringService(service.repository)
     api.state.imt_monitoring_service = monitoring_service
-    api.include_router(build_monitoring_router(monitoring_service, _context))
+    api.include_router(build_monitoring_router(monitoring_service, _context, service.require_write))
 
     @api.get("/health")
     async def health() -> dict[str, str]:
@@ -693,6 +705,7 @@ def create_supabase_app(
         spec: str | None = Form(default=None),
     ) -> JSONResponse:
         user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
         content_type = request.headers.get("content-type", "")
         if file is not None:
             content = await file.read()
@@ -793,7 +806,8 @@ def create_supabase_app(
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
     ) -> dict[str, Any]:
-        _, organization_id = _context(authorization, x_organization_id)
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
         return service.verify_import(organization_id, import_id)
 
     return api
