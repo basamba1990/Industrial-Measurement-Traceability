@@ -7,7 +7,8 @@ import {
   Activity, AlertTriangle, Archive, ChartLine, ClipboardCheck, FileUp, Gauge,
   Menu, Network, ShieldCheck, X,
 } from "lucide-react";
-import { apiConfigured, loadStoredSession } from "@/lib/imt-api";
+import { apiConfigured, checkBackendHealth, loadStoredSession, type BackendHealth } from "@/lib/imt-api";
+import { describeBackendStatus } from "@/lib/backend-status";
 
 const navigation = [
   { href: "/", label: "Présentation", icon: Network },
@@ -24,9 +25,26 @@ const navigation = [
 export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
-  useEffect(() => { let active = true; void Promise.resolve().then(() => { if (active) setAuthenticated(Boolean(loadStoredSession())); }); return () => { active = false; }; }, [pathname]);
-  const organizationNavigation = authenticated ? [
+  const [hasStoredSession, setHasStoredSession] = useState(false);
+  const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(() => apiConfigured ? null : {
+    api: "not_configured",
+    database: "not_configured",
+  });
+  useEffect(() => {
+    let active = true;
+    void checkBackendHealth().then((health) => { if (active) setBackendHealth(health); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => { if (active) setHasStoredSession(Boolean(loadStoredSession())); });
+    return () => { active = false; };
+  }, [pathname]);
+  const backendStatus = describeBackendStatus(backendHealth, hasStoredSession);
+  const StatusIcon = backendStatus.state === "ready"
+    ? ShieldCheck
+    : backendStatus.state === "checking" ? Activity : AlertTriangle;
+  const organizationNavigation = hasStoredSession ? [
     { href: "/organizations", label: "Organisations", icon: Network },
     { href: "/organizations/request", label: "Demander une organisation", icon: Network },
     { href: "/organizations/join", label: "Rejoindre une organisation", icon: Network },
@@ -79,9 +97,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </nav>
         <div className="sidebar-bottom">
           <div className="workspace-chip"><span className="workspace-dot" /> Mode démonstration</div>
-          <span className="workspace-caption">
-            {apiConfigured ? "URL API configurée · état non vérifié" : "Aucune URL API configurée"}
-          </span>
+          <span className="workspace-caption" title={backendStatus.detail}>{backendStatus.detail}</span>
         </div>
       </aside>
 
@@ -96,9 +112,9 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
             <span className="topbar-product">{active?.label ?? "Vue d’ensemble"}</span>
           </div>
           <div className="topbar-right">
-            <span className="topbar-status" role="status">
-              <AlertTriangle size={13} />
-              {apiConfigured ? "API configurée · non vérifiée" : "API non configurée"}
+            <span className="topbar-status" data-status={backendStatus.state} role="status" title={backendStatus.detail}>
+              <StatusIcon size={13} />
+              {backendStatus.label}
             </span>
           </div>
         </header>
