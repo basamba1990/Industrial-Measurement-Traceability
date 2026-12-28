@@ -11,6 +11,8 @@ from __future__ import annotations
 import csv
 import io
 import math
+import zipfile
+from xml.sax.saxutils import escape
 from datetime import date
 import uuid
 from typing import Any
@@ -34,6 +36,55 @@ def _csv_bytes(rows: list[dict[str, Any]], columns: list[str]) -> bytes:
     for row in rows:
         writer.writerow({col: row.get(col, "") for col in columns})
     return buffer.getvalue().encode("utf-8")
+
+
+def _xlsx_bytes(rows: list[dict[str, Any]], columns: list[str]) -> bytes:
+    """Build a dependency-free, single-sheet XLSX using inline string cells."""
+    def cell(value: Any, ref: str) -> str:
+        text = "" if value is None else str(value)
+        return f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
+
+    def column_name(index: int) -> str:
+        result = ""
+        while index:
+            index, remainder = divmod(index - 1, 26)
+            result = chr(65 + remainder) + result
+        return result
+
+    sheet_rows = []
+    for row_number, values in enumerate([columns, *[[r.get(c, "") for c in columns] for r in rows]], 1):
+        cells = "".join(cell(value, f"{column_name(i)}{row_number}") for i, value in enumerate(values, 1))
+        sheet_rows.append(f'<row r="{row_number}">{cells}</row>')
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+             '<sheetData>' + "".join(sheet_rows) + '</sheetData></worksheet>')
+    files = {
+        "[Content_Types].xml": ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '</Types>'),
+        "_rels/.rels": ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>'),
+        "xl/workbook.xml": ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="IMT" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+        "xl/_rels/workbook.xml.rels": ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            '</Relationships>'),
+        "xl/worksheets/sheet1.xml": sheet,
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return output.getvalue()
 
 
 class MonitoringService:
@@ -339,3 +390,14 @@ class MonitoringService:
             columns = columns + ["achievement_rate", "gap"]
             rows = enriched
         return f"monitoring_{kind}.csv", _csv_bytes(rows, columns)
+
+    def export_xlsx(self, organization_id: str, kind: str) -> tuple[str, bytes]:
+        filename, csv_content = self.export_csv(organization_id, kind)
+        # Export the same scoped, enriched rows as CSV, preserving one source of truth.
+        rows = self._list(organization_id, kind)
+        columns = next(csv.reader(io.StringIO(csv_content.decode("utf-8"))), [])
+        if kind == "indicators":
+            summaries = {s["indicator_id"]: s for s in self.indicator_summaries(organization_id)}
+            rows = [{**row, "achievement_rate": summaries.get(row.get("id"), {}).get("achievement_rate"),
+                     "gap": summaries.get(row.get("id"), {}).get("gap")} for row in rows]
+        return filename[:-4] + ".xlsx", _xlsx_bytes(rows, columns)

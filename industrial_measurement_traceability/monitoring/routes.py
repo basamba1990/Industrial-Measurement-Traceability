@@ -168,6 +168,23 @@ def build_monitoring_router(service: MonitoringService, auth_context, require_wr
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
+    @router.get("/export/{kind}.xlsx")
+    async def export_xlsx(
+        kind: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> Response:
+        organization_id = _ctx(authorization, x_organization_id)
+        try:
+            filename, content = service.export_xlsx(organization_id, kind)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_export_not_found"}) from exc
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     return router
 
 

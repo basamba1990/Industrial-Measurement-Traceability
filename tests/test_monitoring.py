@@ -7,6 +7,8 @@ organization isolation, using the same in-memory repository pattern as
 from __future__ import annotations
 
 import unittest
+import io
+import zipfile
 
 from fastapi.testclient import TestClient
 
@@ -253,6 +255,20 @@ class MonitoringApiTests(unittest.TestCase):
         self.assertIn("DEMO-RIZ-001", projects_export.text)
         export_b = self.client.get("/api/v1/monitoring/export/projects.csv", headers=auth("token-b"))
         self.assertNotIn("DEMO-RIZ-001", export_b.text)
+
+    def test_xlsx_export_is_valid_and_organization_scoped(self):
+        self.client.post("/api/v1/monitoring/demo/seed", headers=auth("token-a"))
+        response = self.client.get("/api/v1/monitoring/export/projects.xlsx", headers=auth("token-a"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("spreadsheetml.sheet", response.headers["content-type"])
+        with zipfile.ZipFile(io.BytesIO(response.content)) as workbook:
+            self.assertIn("xl/worksheets/sheet1.xml", workbook.namelist())
+            sheet = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertIn("DEMO-RIZ-001", sheet)
+        response_b = self.client.get("/api/v1/monitoring/export/projects.xlsx", headers=auth("token-b"))
+        with zipfile.ZipFile(io.BytesIO(response_b.content)) as workbook:
+            sheet_b = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertNotIn("DEMO-RIZ-001", sheet_b)
 
     def test_unknown_export_kind_is_404(self):
         response = self.client.get("/api/v1/monitoring/export/nope.csv", headers=auth("token-a"))

@@ -679,6 +679,7 @@ def create_supabase_app(
     *,
     repository: MemoryIMTRepository | None = None,
     verifier: TokenVerifier | None = None,
+    onboarding_service: Any | None = None,
 ) -> FastAPI:
     """Build the P1 imports API. Inject a PostgreSQL repository/verifier in prod."""
     if service is None:
@@ -689,11 +690,12 @@ def create_supabase_app(
     api = FastAPI(title="Industrial Measurement Traceability — P1 Imports API")
     api.state.imt_import_service = service
 
-    # Local/test workflow store only. Never expose volatile onboarding state in
-    # production: a durable PostgreSQL adapter must be injected before routes
-    # can be enabled there.
-    if isinstance(service.repository, MemoryIMTRepository):
+    # Durable onboarding is mounted only when explicitly injected. The memory
+    # implementation remains available for local/test use, never as a silent
+    # fallback for a PostgreSQL-backed API.
+    if onboarding_service is None and isinstance(service.repository, MemoryIMTRepository):
         onboarding_service = OnboardingService(MemoryOnboardingStore())
+    if onboarding_service is not None:
         api.state.imt_onboarding_service = onboarding_service
         api.include_router(build_onboarding_router(onboarding_service, None, service.verifier))
 
