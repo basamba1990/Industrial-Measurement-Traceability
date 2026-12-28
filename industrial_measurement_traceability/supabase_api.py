@@ -40,6 +40,7 @@ from .csv_ingestion.service import CsvImportError, CsvIngestionService
 from .monitoring.routes import build_monitoring_router
 from .monitoring.service import MonitoringService
 from .storage.memory_repository import MemoryIMTRepository
+from .onboarding import MemoryOnboardingStore, OnboardingService, build_onboarding_router
 
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -117,6 +118,31 @@ class SupabaseTokenVerifier:
         if payload.get("role") not in (None, "authenticated"):
             return None
         return str(user_id) if user_id else None
+
+    def verified_email_for_token(self, token: str) -> str | None:
+        """Return only an Auth-confirmed address from the supplied bearer token."""
+        if not isinstance(token, str) or not token:
+            return None
+        import urllib.error
+        import urllib.request
+        request = urllib.request.Request(
+            f"{self.supabase_url}/auth/v1/user",
+            headers={"apikey": self.anon_key, "Authorization": f"Bearer {token}", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                if response.status != 200:
+                    return None
+                payload = json.loads(response.read(1_000_000))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict) or payload.get("role") not in (None, "authenticated"):
+            return None
+        email = payload.get("email")
+        if not email or not (payload.get("email_confirmed_at") or payload.get("confirmed_at")):
+            return None
+        return str(email).strip().casefold()
 
 
 def make_storage_uploader(
@@ -662,6 +688,14 @@ def create_supabase_app(
         )
     api = FastAPI(title="Industrial Measurement Traceability — P1 Imports API")
     api.state.imt_import_service = service
+
+    # Local/test workflow store only. Never expose volatile onboarding state in
+    # production: a durable PostgreSQL adapter must be injected before routes
+    # can be enabled there.
+    if isinstance(service.repository, MemoryIMTRepository):
+        onboarding_service = OnboardingService(MemoryOnboardingStore())
+        api.state.imt_onboarding_service = onboarding_service
+        api.include_router(build_onboarding_router(onboarding_service, None, service.verifier))
 
     def _context(
         authorization: str | None, requested_org: str | None

@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, Archive, ChartLine, ClipboardCheck, FileUp, Gauge,
   Menu, Network, ShieldCheck, X,
 } from "lucide-react";
-import { apiConfigured } from "@/lib/imt-api";
+import { apiConfigured, loadStoredSession } from "@/lib/imt-api";
 
 const navigation = [
   { href: "/", label: "Présentation", icon: Network },
@@ -24,7 +24,19 @@ const navigation = [
 export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
-  const active = navigation.find((item) =>
+  const [authenticated, setAuthenticated] = useState(false);
+  useEffect(() => { let active = true; void Promise.resolve().then(() => { if (active) setAuthenticated(Boolean(loadStoredSession())); }); return () => { active = false; }; }, [pathname]);
+  const organizationNavigation = authenticated ? [
+    { href: "/organizations", label: "Organisations", icon: Network },
+    { href: "/organizations/request", label: "Demander une organisation", icon: Network },
+    { href: "/organizations/join", label: "Rejoindre une organisation", icon: Network },
+    { href: "/organizations/invitations", label: "Invitations", icon: Network },
+    { href: "/settings/members", label: "Membres", icon: ShieldCheck },
+    { href: "/settings/audit", label: "Journal d’audit", icon: ClipboardCheck },
+    { href: "/admin/organization-requests", label: "Demandes à examiner", icon: ShieldCheck },
+  ] : [];
+  const visibleNavigation = [...navigation, ...organizationNavigation];
+  const active = visibleNavigation.find((item) =>
     pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`)),
   );
 
@@ -49,7 +61,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
         </div>
         <div className="nav-label">Espace de travail</div>
         <nav className="nav-list">
-          {navigation.map(({ href, label, icon: Icon }) => {
+          {visibleNavigation.map(({ href, label, icon: Icon }) => {
             const isActive = active?.href === href;
             return (
               <Link
