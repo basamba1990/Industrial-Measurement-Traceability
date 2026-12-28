@@ -15,12 +15,14 @@ from fastapi.responses import JSONResponse, Response
 from .service import MonitoringService
 
 
-def build_monitoring_router(service: MonitoringService, auth_context) -> APIRouter:
-    """Build the router; ``auth_context`` returns (user_id, organization_id)."""
+def build_monitoring_router(service: MonitoringService, auth_context, require_write=None) -> APIRouter:
+    """Build the router; auth_context returns (user_id, organization_id)."""
     router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"])
 
-    def _ctx(authorization: str | None, requested_org: str | None) -> str:
-        _, organization_id = auth_context(authorization, requested_org)
+    def _ctx(authorization: str | None, requested_org: str | None, *, write: bool = False) -> str:
+        user_id, organization_id = auth_context(authorization, requested_org)
+        if write and require_write is not None:
+            require_write(user_id, organization_id)
         return organization_id
 
     @router.get("/overview")
@@ -46,7 +48,7 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
     ) -> dict[str, Any]:
-        organization_id = _ctx(authorization, x_organization_id)
+        organization_id = _ctx(authorization, x_organization_id, write=True)
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(status_code=422, detail={"error": "invalid_project"})
@@ -92,7 +94,7 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
     ) -> dict[str, Any]:
-        organization_id = _ctx(authorization, x_organization_id)
+        organization_id = _ctx(authorization, x_organization_id, write=True)
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(status_code=422, detail={"error": "invalid_indicator"})
@@ -116,7 +118,7 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
     @router.post("/observations", status_code=201)
     async def create_observation(request: Request, authorization: str | None = Header(default=None), x_organization_id: str | None = Header(default=None, alias="X-Organization-Id")) -> dict[str, Any]:
         payload = await request.json()
-        try: return service.create_observation(_ctx(authorization, x_organization_id), payload)
+        try: return service.create_observation(_ctx(authorization, x_organization_id, write=True), payload)
         except KeyError as exc: raise HTTPException(status_code=404, detail={"error": "monitoring_indicator_not_found"}) from exc
         except ValueError as exc: raise HTTPException(status_code=422, detail={"error": "invalid_observation"}) from exc
 
@@ -131,7 +133,7 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
 
     @router.post("/data-sources", status_code=201)
     async def create_data_source(request: Request, authorization: str | None = Header(default=None), x_organization_id: str | None = Header(default=None, alias="X-Organization-Id")) -> dict[str, Any]:
-        try: return service.create_data_source(_ctx(authorization, x_organization_id), await request.json())
+        try: return service.create_data_source(_ctx(authorization, x_organization_id, write=True), await request.json())
         except ValueError as exc: raise HTTPException(status_code=422, detail={"error": "invalid_data_source"}) from exc
 
     @router.get("/quality")
@@ -147,7 +149,7 @@ def build_monitoring_router(service: MonitoringService, auth_context) -> APIRout
         authorization: str | None = Header(default=None),
         x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
     ) -> dict[str, Any]:
-        return service.seed_demo(_ctx(authorization, x_organization_id))
+        return service.seed_demo(_ctx(authorization, x_organization_id, write=True))
 
     @router.get("/export/{kind}.csv")
     async def export_csv(

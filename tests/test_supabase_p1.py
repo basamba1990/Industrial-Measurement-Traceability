@@ -40,10 +40,12 @@ def build_client():
     org_b = repository.create_organization("Org B")
     user_a = "11111111-1111-1111-1111-111111111111"
     user_b = "22222222-2222-2222-2222-222222222222"
+    user_viewer = "33333333-3333-3333-3333-333333333333"
     repository.add_profile(user_a, org_a["id"], role="owner")
     repository.add_profile(user_b, org_b["id"], role="owner")
+    repository.add_profile(user_viewer, org_a["id"], role="viewer")
     service = SupabaseImportService(
-        repository, StaticTokenVerifier({"token-a": user_a, "token-b": user_b})
+        repository, StaticTokenVerifier({"token-a": user_a, "token-b": user_b, "token-viewer": user_viewer})
     )
     client = TestClient(create_supabase_app(service), raise_server_exceptions=False)
     return client, org_a["id"], org_b["id"]
@@ -187,6 +189,27 @@ class SupabaseP1IsolationTests(unittest.TestCase):
             json.dumps(report.json(), ensure_ascii=False, sort_keys=True)
         )
         self.assertTrue(verdict["valid"], verdict)
+
+
+    def test_viewer_can_read_but_cannot_mutate_imports_or_monitoring(self):
+        headers = {"Authorization": "Bearer token-viewer"}
+        self.assertEqual(self.client.get("/api/v1/imports", headers=headers).status_code, 200)
+        denied_import = import_as(self.client, "token-viewer")
+        self.assertEqual(denied_import.status_code, 403)
+        self.assertEqual(denied_import.json()["detail"]["error"], "insufficient_permissions")
+        owner_import = import_as(self.client, "token-a")
+        import_id = owner_import.json()["import_id"]
+        denied_verify = self.client.post(f"/api/v1/imports/{import_id}/verify", headers=headers)
+        self.assertEqual(denied_verify.status_code, 403)
+
+        read_projects = self.client.get("/api/v1/monitoring/projects", headers=headers)
+        self.assertEqual(read_projects.status_code, 200)
+        denied_project = self.client.post(
+            "/api/v1/monitoring/projects", headers=headers, json={"name": "should-not-exist"}
+        )
+        self.assertEqual(denied_project.status_code, 403)
+        self.assertEqual(denied_project.json()["detail"]["error"], "insufficient_permissions")
+
 
 
 class SupabaseRepositoryEventIdTests(unittest.TestCase):

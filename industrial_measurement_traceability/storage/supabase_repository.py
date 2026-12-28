@@ -105,6 +105,19 @@ class SupabaseIMTRepository:
             )
             return [str(r["organization_id"]) for r in self._rows(cur)]
 
+    def profile_for_user_organization(
+        self, user_id: str, organization_id: str
+    ) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT id, user_id, organization_id, role, is_active, created_at "
+                "FROM imt.profiles WHERE user_id = %s AND organization_id = %s "
+                "AND is_active = true LIMIT 1",
+                (user_id, organization_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
     def profile_for_user(self, user_id: str) -> dict[str, Any] | None:
         with self._cursor() as cur:
             cur.execute(
