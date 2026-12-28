@@ -23,4 +23,4 @@
 3. Les routes Monitoring de mutation ne disposent pas chacune d’un test RBAC isolé; l’API B2 historique n’a pas été auditée en profondeur.
 4. Pas de revue indépendante/CI distante constatée.
 
-Ne pas fusionner ni déployer avant résolution des bloqueurs, revue de la migration sur une base identifiée et collecte des preuves staging. Aucun commit/push n’est revendiqué dans cet état.
+Le commit `1032e9c` (`feat(security): establish multi-tenant RBAC foundation`) a été poussé sur `origin/feat/imt-tenant-rbac-foundation`. Cela ne constitue ni une fusion ni un déploiement. Ne pas fusionner ou déployer avant résolution des bloqueurs, revue de la migration sur une base identifiée et collecte des preuves staging.
