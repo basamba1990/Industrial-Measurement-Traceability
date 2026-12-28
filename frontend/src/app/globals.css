@@ -245,3 +245,23 @@ code, pre, .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", m
   .hash-row { grid-template-columns: 1fr; gap: 4px; }
   .footer-note { align-items: flex-start; flex-direction: column; }
 }
+
+.org-nav { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 18px; }
+.org-nav a { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink-soft); font-size:11px; font-weight:650; }
+.org-nav a:hover, .org-nav a:focus-visible { border-color:#77aa92; outline:2px solid rgba(71,142,106,.18); }
+.org-form { display:grid; gap:12px; max-width:600px; }
+.org-form-grid { max-width:900px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.org-form-grid > button { justify-self:start; }
+.org-select-label { display:grid; gap:5px; max-width:420px; color:var(--ink-soft); font-size:11px; font-weight:650; }
+.org-select-label select { min-height:38px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+.org-form label { display:grid; gap:5px; color:var(--ink-soft); font-size:11px; font-weight:650; }
+.org-form input, .org-form textarea, .org-form select { width:100%; min-height:38px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+.org-form :focus-visible { outline:2px solid #77aa92; outline-offset:2px; }
+.org-error,.org-success { margin:12px 0; padding:12px 14px; border-radius:9px; font-size:12px; }
+.org-error { color:#8d3833; border:1px solid #f0cfcc; background:var(--red-light); }
+.org-success { color:#236048; border:1px solid #cee6d9; background:var(--green-light); }
+.org-records { display:grid; gap:8px; padding:0; list-style:none; }
+.org-records li { display:flex; align-items:center; gap:10px; padding:11px; border:1px solid var(--line); border-radius:9px; }
+.org-records code { flex:1; min-width:0; overflow-wrap:anywhere; color:var(--ink-soft); font-size:10px; }
+.org-onetime-token { display:block; padding:12px; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:8px; background:#f7faf8; color:var(--ink); }
+@media(max-width:620px){.org-form-grid{grid-template-columns:1fr}.org-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.org-nav a{justify-content:space-between}.org-records li{align-items:flex-start;flex-wrap:wrap}}

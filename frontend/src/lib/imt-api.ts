@@ -694,3 +694,56 @@ export function monitoringErrorMessage(error: unknown): string {
   }
   return "Erreur inattendue lors de l’appel au module Monitoring & Evaluation.";
 }
+
+// ---------------------------------------------------------------------------
+// Organization onboarding & governance
+// ---------------------------------------------------------------------------
+export interface OnboardingRecord { id: string; [key: string]: unknown }
+export interface OrganizationRecord extends OnboardingRecord { name?: string; display_name?: string; slug?: string }
+export interface OrganizationRequestInput {
+  name: string; short_name?: string; organization_type: string; country: string; city: string;
+  address?: string; industry: string; website?: string; professional_email: string;
+  requester_name: string; requester_title: string; reason?: string;
+}
+export interface MembershipRequestInput { organization_id: string; message?: string }
+export interface InvitationInput { organization_id: string; email: string; role?: string }
+export interface DecisionInput { decision: "approve" | "reject"; reason?: string }
+export interface MemberUpdateInput { role?: "admin" | "member" | "viewer"; is_active?: boolean }
+
+async function onboardingList<T extends OnboardingRecord>(path: string, accessToken: string, key: string): Promise<T[]> {
+  const result = await apiFetch<Record<string, unknown> | T[]>(`/api/v1/onboarding${path}`, accessToken);
+  if (Array.isArray(result)) return result as T[];
+  const rows = result[key];
+  if (!Array.isArray(rows)) throw new ImtApiError(200, "onboarding_contract_mismatch", `Réponse backend inattendue pour ${path} : champ « ${key} » absent.`);
+  return rows as T[];
+}
+async function onboardingPost<T>(path: string, accessToken: string, payload?: unknown): Promise<T> {
+  return apiFetch<T>(`/api/v1/onboarding${path}`, accessToken, {
+    method: "POST",
+    ...(payload === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+  });
+}
+export const listOrganizations = (token: string) => onboardingList<OrganizationRecord>("/organizations", token, "organizations");
+export const createOrganizationRequest = (token: string, input: OrganizationRequestInput) => onboardingPost<OnboardingRecord>("/organization-requests", token, input);
+export const listMyOrganizationRequests = (token: string) => onboardingList("/organization-requests/mine", token, "requests");
+export const listPendingOrganizationRequests = (token: string) => onboardingList("/organization-requests/pending", token, "requests");
+export const cancelOrganizationRequest = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/organization-requests/${encodeURIComponent(id)}/cancel`, token);
+export const decideOrganizationRequest = (token: string, id: string, input: DecisionInput) => onboardingPost<OnboardingRecord>(`/organization-requests/${encodeURIComponent(id)}/decision`, token, input);
+export async function searchOrganizations(token: string, query: string): Promise<OrganizationRecord[]> {
+  const params = new URLSearchParams({ q: query });
+  return onboardingList(`/organizations/search?${params}`, token, "organizations");
+}
+export const createMembershipRequest = (token: string, input: MembershipRequestInput) => onboardingPost<OnboardingRecord>("/membership-requests", token, input);
+export const listMyMembershipRequests = (token: string) => onboardingList("/membership-requests/mine", token, "requests");
+export const cancelMembershipRequest = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/cancel`, token);
+export const decideMembershipRequest = (token: string, id: string, input: DecisionInput) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/decision`, token, input);
+export const listMyInvitations = (token: string) => onboardingList("/invitations/mine", token, "invitations");
+export const createInvitation = (token: string, input: InvitationInput) => onboardingPost<OnboardingRecord>("/invitations", token, input);
+export const acceptInvitation = (token: string, invitationToken: string) => onboardingPost<OnboardingRecord>(`/invitations/${encodeURIComponent(invitationToken)}/accept`, token);
+export const revokeInvitation = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/invitations/${encodeURIComponent(id)}/revoke`, token);
+export const listMembers = (token: string, organizationId: string) => onboardingList(`/members?organization_id=${encodeURIComponent(organizationId)}`, token, "members");
+export async function updateMember(token: string, userId: string, input: MemberUpdateInput): Promise<OnboardingRecord> {
+  return apiFetch(`/api/v1/onboarding/members/${encodeURIComponent(userId)}`, token, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+}
+export const transferOwnership = (token: string, input: { user_id: string }) => onboardingPost<OnboardingRecord>("/ownership-transfer", token, input);
+export const listAuditEvents = (token: string, organizationId: string) => onboardingList(`/audit?organization_id=${encodeURIComponent(organizationId)}`, token, "events");
