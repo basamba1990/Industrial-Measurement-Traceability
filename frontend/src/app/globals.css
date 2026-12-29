@@ -64,6 +64,11 @@ code, pre, .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", m
 .topbar-product { color: var(--ink-soft); font-size: 12px; font-weight: 650; }
 .topbar-status { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #ead8b2; border-radius: 999px; padding: 6px 10px; color: #805a1c; background: #fff9eb; font-size: 11px; font-weight: 650; white-space: nowrap; }
 .topbar-status svg { color: #bc842d; }
+.topbar-status[data-status="ready"] { border-color: #c8e3d5; color: #236044; background: #eff8f2; }
+.topbar-status[data-status="ready"] svg { color: #32805a; }
+.topbar-status[data-status="api_unavailable"], .topbar-status[data-status="not_configured"] { border-color: #efc8c5; color: #8b332d; background: #fff2f1; }
+.topbar-status[data-status="api_unavailable"] svg, .topbar-status[data-status="not_configured"] svg { color: #b84940; }
+.topbar-status[data-status="database_unavailable"] { border-color: #eddbb7; color: #805a1c; background: #fff9eb; }
 .mobile-menu-button { display: none; width: 36px; height: 36px; place-items: center; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 9px; }
 .mobile-nav-backdrop { display: none; }
 .content { width: min(100%, 1440px); margin: 0 auto; padding: 34px 38px 58px; }
