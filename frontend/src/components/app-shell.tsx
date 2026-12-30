@@ -44,6 +44,15 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
   const StatusIcon = backendStatus.state === "ready"
     ? ShieldCheck
     : backendStatus.state === "checking" ? Activity : AlertTriangle;
+  const backendLabel = backendStatus.state === "ready"
+    ? "Backend accessible"
+    : backendStatus.state === "api_unavailable"
+      ? "Backend indisponible"
+      : backendStatus.state === "checking" ? "Non vérifié" : "Backend non vérifié";
+  const databaseLabel = backendHealth?.database === "ready"
+    ? "Base connectée"
+    : backendHealth?.database === "unavailable" ? "Base indisponible" : "Non vérifié";
+  const authenticationLabel = hasStoredSession ? "Session présente · JWT non vérifié" : "Non vérifié";
   const organizationNavigation = hasStoredSession ? [
     { href: "/organizations", label: "Organisations", icon: Network },
     { href: "/organizations/request", label: "Demander une organisation", icon: Network },
@@ -96,8 +105,16 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
           })}
         </nav>
         <div className="sidebar-bottom">
-          <div className="workspace-chip"><span className="workspace-dot" /> Mode démonstration</div>
+          <div className="workspace-chip"><span className="workspace-dot" /> Espace IMT</div>
           <span className="workspace-caption" title={backendStatus.detail}>{backendStatus.detail}</span>
+          <div className="workspace-health" aria-label="État des services et contrôles">
+            <div><span>Frontend</span><strong>Accessible</strong></div>
+            <div><span>Backend</span><strong>{backendLabel}</strong></div>
+            <div><span>Base de données</span><strong>{databaseLabel}</strong></div>
+            <div><span>Authentification</span><strong>{authenticationLabel}</strong></div>
+            <div><span>Autorisations métier</span><strong>Non vérifié</strong></div>
+            <div><span>Onboarding</span><strong>Non vérifié</strong></div>
+          </div>
         </div>
       </aside>
 
