@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 from fastapi.middleware.cors import CORSMiddleware
 
+from .onboarding_postgres import PostgresOnboardingService
+from .storage.postgres_onboarding_repository import PostgresOnboardingRepository
 from .storage.supabase_repository import SupabaseIMTRepository
 from .supabase_api import (
     SupabaseImportService,
@@ -73,6 +75,7 @@ def create_production_app():
     origins = _allowed_origins(cors_value)
 
     repository = SupabaseIMTRepository(db_url)
+    onboarding_repository = PostgresOnboardingRepository(db_url)
     verifier = SupabaseTokenVerifier(supabase_url, anon_key)
     storage_uploader = make_storage_uploader(supabase_url, service_role_key)
     service = SupabaseImportService(
@@ -80,12 +83,13 @@ def create_production_app():
         verifier,
         storage_uploader=storage_uploader,
     )
-    api = create_supabase_app(service)
+    onboarding_service = PostgresOnboardingService(onboarding_repository)
+    api = create_supabase_app(service, onboarding_service=onboarding_service)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=[
             "Authorization",
             "Content-Type",
@@ -94,6 +98,7 @@ def create_production_app():
         ],
         max_age=600,
     )
+    api.state.imt_onboarding_repository = onboarding_repository
     return api
 
 
