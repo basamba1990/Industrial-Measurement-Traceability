@@ -56,6 +56,9 @@ code, pre, .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", m
 .workspace-chip { display: flex; align-items: center; gap: 9px; color: #c0d1ca; font-size: 11px; }
 .workspace-dot { width: 8px; height: 8px; border-radius: 50%; background: #efb354; box-shadow: 0 0 0 4px rgba(239,179,84,.13); }
 .workspace-caption { display: block; margin-top: 4px; color: #8da79d; font-size: 10px; }
+.workspace-health { display: grid; gap: 4px; margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(218,239,229,.1); }
+.workspace-health div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #8da79d; font-size: 9px; line-height: 1.25; }
+.workspace-health strong { color: #c8d8d1; font-size: 9px; font-weight: 600; text-align: right; }
 .main-pane { min-width: 0; }
 .topbar { height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 0 34px; background: rgba(255,255,255,.94); border-bottom: 1px solid var(--line); }
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 12px; }
