@@ -1,0 +1,23 @@
+{
+  "project_id": "ISRA-DEMO-MIL-001",
+  "classification": "SYNTHETIC_DEMO_ONLY",
+  "synthetic_disclaimer": "Les données, observations, traitements et résultats présentés dans cette démonstration sont entièrement synthétiques. Ils ne proviennent pas de l’ISRA et ne constituent pas des résultats expérimentaux réels. Cette démonstration illustre les capacités techniques de la plateforme IMT.",
+  "csv_filename": "ISRA-DEMO-MIL-001_donnees.csv",
+  "csv_sha256": "57751ce445e0cff80a2ea848b89da8e1203a9e405f1e27ecc3485e5bfd774555",
+  "xlsx_filename": "ISRA-DEMO-MIL-001_donnees.xlsx",
+  "xlsx_sha256": "15e448401e036b77c0f5a14e382c5a2442371d09bd3526311048258ce2109336",
+  "rows": 80,
+  "plots": 20,
+  "blocks": 5,
+  "treatments": 4,
+  "dates": [
+    "2026-07-31",
+    "2026-08-20",
+    "2026-09-09",
+    "2026-10-19"
+  ],
+  "treatment_assignment_seed": 20261231,
+  "generated_at": "2026-12-31T21:28:30+00:00",
+  "status": "PENDING",
+  "note": "Le SHA-256 identifie les octets du fichier produit; il ne valide pas l'exactitude scientifique des mesures."
+}

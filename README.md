@@ -32,7 +32,7 @@ Les fixtures sont synthétiques. Aucun test ne contacte une base distante, un se
 
 Le frontend Next.js est dans `frontend/`. Les imports CSV authentifiés, le monitoring et l’onboarding sont raccordés à des contrats FastAPI versionnés dans le code. Les routes Mesures, Traçabilité, Intégrité, Exécutions et MetroPT-3 restent en partie des archives ou démonstrations locales lorsqu’aucun endpoint live consommé n’est prouvé. Les sondes `/health` et `/ready` ne prouvent ni les permissions métier ni l’application effective des migrations distantes.
 
-L’audit vérifié des 16 pages est dans [`docs/ISRA_PHASE1_PAGE_AUDIT.md`](docs/ISRA_PHASE1_PAGE_AUDIT.md). La cible fonctionnelle et la démonstration synthétique sont décrites dans [`docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md`](docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md). La route frontend `/demos/isra-research-evaluation` affiche uniquement des valeurs fictives et indique qu’elle ne constitue pas un système officiel de l’ISRA.
+L’audit vérifié des 16 pages est dans [`docs/ISRA_PHASE1_PAGE_AUDIT.md`](docs/ISRA_PHASE1_PAGE_AUDIT.md). La cible fonctionnelle est décrite dans [`docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md`](docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md). La route locale `/demos/isra-research-evaluation` permet de sélectionner et lire un CSV ou un XLSX fictif, de contrôler les cellules et de calculer des statistiques descriptives ainsi qu’une ANOVA en blocs pour le rendement. Le [guide utilisateur](docs/ISRA_DEMO_MILLET_GUIDE.md) décrit les étapes et limites. Cet import reste uniquement dans le navigateur : il ne crée ni import persistant, ni historique backend, ni rapport PDF serveur. Aucun déploiement de cette démonstration n’est déclaré.
 
 ## Moteur CSV P0
 
