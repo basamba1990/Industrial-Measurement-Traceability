@@ -1,0 +1,38 @@
+{
+  "contract_version": "imt-scientific-dataset.v1",
+  "schema_id": "household_survey",
+  "version": "1.0.0",
+  "discipline_id": "rural_socioeconomics",
+  "title": "Variables d’enquête ménage synthétiques",
+  "allow_extra_fields": false,
+  "variables": [
+    {
+      "key": "respondent_id",
+      "label": "Identifiant pseudonymisé du répondant",
+      "value_type": "string",
+      "required": true
+    },
+    {
+      "key": "interviewed_at",
+      "label": "Date et heure de l’entretien",
+      "value_type": "datetime",
+      "required": true,
+      "method_id": "structured-interview",
+      "method_version": "2.1.0"
+    },
+    {
+      "key": "household_size",
+      "label": "Taille du ménage déclarée",
+      "value_type": "integer",
+      "required": true,
+      "minimum": 1
+    },
+    {
+      "key": "primary_livelihood",
+      "label": "Principale source de revenu déclarée",
+      "value_type": "category",
+      "required": false,
+      "allowed_values": ["agriculture", "livestock", "trade", "wage", "other"]
+    }
+  ]
+}
