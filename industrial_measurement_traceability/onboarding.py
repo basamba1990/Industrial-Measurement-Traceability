@@ -189,7 +189,10 @@ def build_onboarding_router(service, context, verifier=None):
         if decision not in {"approve","reject"}: fail(422,"invalid_decision")
         return service.decide_organization_request(auth(authorization),i,decision=="approve",body.get("reason"))
     @r.post("/membership-requests")
-    def join(body:dict[str,Any],authorization:str|None=Header(default=None)):return service.create_membership_request(auth(authorization),body.get("organization_id",""),body.get("relationship",""))
+    def join(body:dict[str,Any],authorization:str|None=Header(default=None)):
+        # `message` is the public UI field; keep `relationship` as a backwards-compatible API alias.
+        relationship = body.get("message", body.get("relationship", ""))
+        return service.create_membership_request(auth(authorization),body.get("organization_id",""),relationship)
     @r.get("/membership-requests/mine")
     def join_mine(authorization:str|None=Header(default=None)):
         u=auth(authorization);return service.list_membership_requests(requester_user_id=u)

@@ -1,0 +1,30 @@
+import Link from "next/link";
+import { ArrowLeft, BarChart3, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
+import { PageHeader, SectionCard, StatusPill } from "@/components/ui";
+
+const observations = [
+  { plot: "P-01", treatment: "T0 · témoin", rain: 412, growth: 68, yield: 1180, note: "Cycle fictif complet" },
+  { plot: "P-02", treatment: "T1 · compost", rain: 405, growth: 74, yield: 1325, note: "Cycle fictif complet" },
+  { plot: "P-03", treatment: "T2 · microdose", rain: 419, growth: 77, yield: 1410, note: "Cycle fictif complet" },
+  { plot: "P-04", treatment: "T3 · combiné", rain: 408, growth: 81, yield: 1495, note: "Cycle fictif complet" },
+];
+
+export default function IsraResearchEvaluationDemoPage() {
+  return <>
+    <PageHeader eyebrow="Démonstration synthétique · recherche & suivi-évaluation" title="ISRA Research & Evaluation Demo" description="Parcours technique fictif : import, contrôle qualité, comparaison de traitements, indicateurs et rapport. Cette page n’est pas un système officiel de l’ISRA." actions={<Link className="button" href="/">Retour à la présentation <ArrowLeft size={14} /></Link>} />
+    <div className="preview-banner green" role="note" style={{ marginTop: 18 }}>
+      <ShieldCheck size={18} /><div><strong>Données synthétiques fictives — démonstration technique</strong><p>Aucun résultat expérimental réel de l’ISRA. Les valeurs, parcelles et traitements ci-dessous sont inventés pour illustrer un parcours de traçabilité.</p></div>
+    </div>
+    <section className="hero-card" style={{ marginTop: 18 }} aria-labelledby="demo-title">
+      <div className="hero-copy"><span className="hero-kicker"><BarChart3 size={13} /> Projet agricole fictif au Sénégal</span><h2 id="demo-title" className="hero-title">Effet de trois traitements agronomiques sur le rendement du mil</h2><p>Jeu de données de démonstration : quatre parcelles, une pluviométrie synthétique, une croissance observée et un rendement simulé. L’exemple montre la provenance et les limites, pas une conclusion scientifique.</p></div>
+      <div className="hero-visual" aria-hidden="true"><div style={{ padding: 26, color: "#e6f0eb" }}><p style={{ fontSize: 12, letterSpacing: ".12em", textTransform: "uppercase" }}>Source → qualité → analyse → rapport</p><div style={{ marginTop: 22, display: "grid", gap: 8 }}>{["Source fictive", "Contrôle technique", "Comparaison", "Rapport"].map((label, i) => <div key={label} style={{ height: 28, width: `${55 + i * 12}%`, background: "rgba(230,240,235,.18)", border: "1px solid rgba(230,240,235,.35)", padding: "6px 10px", fontSize: 11 }}>{label}</div>)}</div></div></div>
+    </section>
+    <div className="grid-two section-block">
+      <SectionCard title="Contrôle qualité technique" subtitle="Aucune suppression automatique d’observation."><ul style={{ paddingLeft: 18, lineHeight: 1.9, color: "var(--ink-soft)", fontSize: 11 }}><li><CheckCircle2 size={13} /> 4 lignes lues, 4 structurées</li><li><CheckCircle2 size={13} /> unités déclarées : mm, cm, kg/ha</li><li><CheckCircle2 size={13} /> doublons : 0 dans ce jeu fictif</li><li><CheckCircle2 size={13} /> données manquantes : 0 dans ce jeu fictif</li></ul><p className="section-note">Ces contrôles techniques ne constituent pas une validation statistique ou scientifique.</p></SectionCard>
+      <SectionCard title="Indicateurs de démonstration" subtitle="Formules explicites, données fictives."><dl className="kv-list"><div className="kv-row"><dt className="kv-key">Taux de réalisation des parcelles</dt><dd className="kv-value">4 / 4 · 100 %</dd></div><div className="kv-row"><dt className="kv-key">Rendement moyen fictif</dt><dd className="kv-value">1 352,5 kg/ha</dd></div><div className="kv-row"><dt className="kv-key">Meilleur traitement dans l’exemple</dt><dd className="kv-value">T3 · 1 495 kg/ha</dd></div></dl><p className="section-note">Aucune inférence causale n’est produite par cette page.</p></SectionCard>
+    </div>
+    <section className="card card-pad section-block" aria-labelledby="observations-title"><div className="section-head"><h2 id="observations-title" className="section-title">Observations synthétiques</h2><StatusPill tone="amber">Démonstration uniquement</StatusPill></div><div className="data-table-wrap"><table className="data-table"><thead><tr><th>Parcelle</th><th>Traitement</th><th>Pluie (mm)</th><th>Croissance (cm)</th><th>Rendement (kg/ha)</th><th>Provenance</th></tr></thead><tbody>{observations.map((row) => <tr key={row.plot}><td>{row.plot}</td><td>{row.treatment}</td><td>{row.rain}</td><td>{row.growth}</td><td>{row.yield}</td><td>{row.note}</td></tr>)}</tbody></table></div></section>
+    <div className="grid-two section-block"><SectionCard title="Analyse et comparaison" subtitle="Étape illustrée, non exécutée comme analyse scientifique validée."><p className="section-note">La comparaison affichée est descriptive : le tableau permet de constater les valeurs du jeu fictif. Une vraie analyse devrait conserver le code, les paramètres, les versions, les hypothèses, les incertitudes et la revue scientifique.</p><div style={{ display: "grid", gap: 8, marginTop: 12 }}>{observations.map((row) => <div key={row.plot} style={{ display: "grid", gridTemplateColumns: "110px 1fr 70px", gap: 8, alignItems: "center", fontSize: 11 }}><span>{row.treatment}</span><span style={{ height: 10, background: "var(--accent)", width: `${Math.round(row.yield / 16)}%`, opacity: .75 }} /><strong>{row.yield}</strong></div>)}</div></SectionCard><SectionCard title="Rapport de démonstration" subtitle="Observations, calculs, interprétations et conclusions restent séparés."><p className="section-note">Un rapport réel devrait joindre le fichier source, son empreinte SHA-256, le mapping, les anomalies, le code d’analyse, les paramètres et l’historique des validations.</p><button className="button" type="button" disabled><FileText size={14} /> Rapport fictif — export non connecté</button></SectionCard></div>
+    <footer className="footer-note"><span>IMT · démonstration indépendante</span><span>Données synthétiques fictives — aucun résultat expérimental réel de l’ISRA</span></footer>
+  </>;
+}

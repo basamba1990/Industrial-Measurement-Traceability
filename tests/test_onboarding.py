@@ -83,4 +83,10 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(mine.status_code,200)
         self.assertEqual(mine.json()[0]["name"],"Research Lab")
 
+    def test_http_membership_request_preserves_public_message_field(self):
+        verifier=StaticTokenVerifier({"token":"outsider"});app=FastAPI();app.include_router(build_onboarding_router(self.s,None,verifier));client=TestClient(app)
+        response=client.post("/api/v1/onboarding/membership-requests", headers={"Authorization":"Bearer token"}, json={"organization_id":"org-1","message":"Équipe de recherche en expérimentation"})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["relationship"],"Équipe de recherche en expérimentation")
+
 if __name__=="__main__": unittest.main()
