@@ -742,8 +742,9 @@ export const createInvitation = (token: string, input: InvitationInput) => onboa
 export const acceptInvitation = (token: string, invitationToken: string) => onboardingPost<OnboardingRecord>(`/invitations/${encodeURIComponent(invitationToken)}/accept`, token);
 export const revokeInvitation = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/invitations/${encodeURIComponent(id)}/revoke`, token);
 export const listMembers = (token: string, organizationId: string) => onboardingList(`/members?organization_id=${encodeURIComponent(organizationId)}`, token, "members");
-export async function updateMember(token: string, userId: string, input: MemberUpdateInput): Promise<OnboardingRecord> {
-  return apiFetch(`/api/v1/onboarding/members/${encodeURIComponent(userId)}`, token, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+export async function updateMember(token: string, organizationId: string, userId: string, input: MemberUpdateInput): Promise<OnboardingRecord> {
+  const params = new URLSearchParams({ organization_id: organizationId });
+  return apiFetch(`/api/v1/onboarding/members/${encodeURIComponent(userId)}?${params}`, token, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
 }
-export const transferOwnership = (token: string, input: { user_id: string }) => onboardingPost<OnboardingRecord>("/ownership-transfer", token, input);
+export const transferOwnership = (token: string, organizationId: string, input: { user_id: string }) => onboardingPost<OnboardingRecord>(`/ownership-transfer?organization_id=${encodeURIComponent(organizationId)}`, token, input);
 export const listAuditEvents = (token: string, organizationId: string) => onboardingList(`/audit?organization_id=${encodeURIComponent(organizationId)}`, token, "events");

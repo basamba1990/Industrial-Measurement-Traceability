@@ -1,6 +1,6 @@
 # Industrial Measurement Traceability
 
-Noyau Python de validation, d’intégrité et de traçabilité des mesures industrielles, du contrat de mesure jusqu’à son utilisation déclarée par un modèle.
+IMT est une plateforme indépendante de traçabilité, de qualité, d’intégrité et de vérification de données de mesure, expérimentales et de suivi-évaluation. Elle conserve un noyau de validation et de preuves pour les mesures industrielles et prépare des modèles configurables pour plusieurs disciplines scientifiques. IMT n’est pas un système officiel de l’ISRA et aucune donnée réelle de l’ISRA n’est incluse dans ce dépôt.
 
 ```text
 industrial_measurement_traceability/
@@ -28,10 +28,16 @@ python3 -m unittest discover -s tests -v
 
 Les fixtures sont synthétiques. Aucun test ne contacte une base distante, un service externe ou un équipement industriel ; quatre tests d’intégration sur données MetroPT-3 réelles sont ignorés sauf si `METROPT3_CSV` et `METROPT3_ARCHIVE` sont définis.
 
+## Application web et état réel
+
+Le frontend Next.js est dans `frontend/`. Les imports CSV authentifiés, le monitoring et l’onboarding sont raccordés à des contrats FastAPI versionnés dans le code. Les routes Mesures, Traçabilité, Intégrité, Exécutions et MetroPT-3 restent en partie des archives ou démonstrations locales lorsqu’aucun endpoint live consommé n’est prouvé. Les sondes `/health` et `/ready` ne prouvent ni les permissions métier ni l’application effective des migrations distantes.
+
+L’audit vérifié des 16 pages est dans [`docs/ISRA_PHASE1_PAGE_AUDIT.md`](docs/ISRA_PHASE1_PAGE_AUDIT.md). La cible fonctionnelle et la démonstration synthétique sont décrites dans [`docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md`](docs/ISRA_RESEARCH_EVALUATION_FOUNDATION.md). La route frontend `/demos/isra-research-evaluation` affiche uniquement des valeurs fictives et indique qu’elle ne constitue pas un système officiel de l’ISRA.
+
 ## Moteur CSV P0
 
 Le CLI `imt-csv-import` ingère un fichier CSV supervisé par une spécification JSON : mapping de colonnes typé, normalisation d’unités explicites, compteurs `row_count` / `accepted_count` / `rejected_count`, comparaison mesure/référence en unité commune, rapport JSON horodaté par empreinte SHA-256 vérifiable de façon autonome, et écriture atomique des rapports. Les règles complètes sont dans `docs/CSV_INGESTION_P0.md` ; un exemple reproductible est dans `examples/synthetic_csv/`.
 
 ## Périmètre et limites
 
-Le stockage mémoire du noyau et du moteur CSV est réservé aux tests et aux démonstrations locales : ni durabilité, ni concurrence, ni authentification multi-utilisateur. L’API HTTP utilise un SQLite local durable. La frontière PostgreSQL refuse toute connexion tant que le schéma cible n’est pas formellement validé ; aucune intégration Supabase n’est implémentée. Les empreintes SHA-256 garantissent l’intégrité relative du contenu couvert, pas l’authenticité ni l’immutabilité. Voir `docs/LIMITATIONS.md`.
+Le stockage mémoire du noyau et du moteur CSV reste réservé aux tests et aux démonstrations locales. L’API de production versionnée utilise FastAPI, Supabase Auth, PostgreSQL et des repositories organisation-scopés, mais l’état d’un déploiement cloud donné, les migrations réellement appliquées et les grants/RLS effectifs doivent être vérifiés séparément. Les empreintes SHA-256 garantissent l’intégrité relative du contenu couvert, pas l’authenticité ni l’immutabilité. Voir `docs/LIMITATIONS.md`.
