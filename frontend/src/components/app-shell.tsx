@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, AlertTriangle, Archive, ChartLine, ClipboardCheck, FileUp, Gauge,
-  Menu, Network, ShieldCheck, X,
+  Menu, Network, ShieldCheck, Sprout, X,
 } from "lucide-react";
 import { apiConfigured, checkBackendHealth, loadStoredSession, type BackendHealth } from "@/lib/imt-api";
 import { describeBackendStatus } from "@/lib/backend-status";
@@ -19,6 +19,7 @@ const navigation = [
   { href: "/integrity", label: "Intégrité", icon: ShieldCheck },
   { href: "/executions", label: "Exécutions", icon: ClipboardCheck },
   { href: "/monitoring", label: "Monitoring & Evaluation", icon: ChartLine },
+  { href: "/demos/isra-research-evaluation", label: "Démo agricole · mil", icon: Sprout },
   { href: "/demos/metropt-3", label: "Démo MetroPT-3", icon: Archive },
 ];
 
