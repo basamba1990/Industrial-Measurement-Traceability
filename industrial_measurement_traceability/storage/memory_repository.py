@@ -40,6 +40,7 @@ class MemoryIMTRepository:
         self.monitoring_observations: dict[str, dict[str, Any]] = {}
         self.monitoring_data_sources: dict[str, dict[str, Any]] = {}
         self.monitoring_quality_issues: dict[str, dict[str, Any]] = {}
+        self.scientific_dataset_schemas: dict[str, dict[str, Any]] = {}
 
     # -- organizations / profiles (provisioned by backend only) ----------
     def create_organization(self, name: str) -> dict[str, Any]:
@@ -294,3 +295,39 @@ class MemoryIMTRepository:
             row.update(copy.deepcopy(fields))
             row["updated_at"] = _now()
             return copy.deepcopy(row)
+
+    # -- immutable scientific dataset schemas -------------------------------
+    def create_scientific_schema(self, row: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            project = self.get_monitoring_row(row["organization_id"], "projects", row["project_id"])
+            if project is None:
+                raise KeyError("research project not found in organization")
+            for existing in self.scientific_dataset_schemas.values():
+                if all(existing.get(key) == row.get(key) for key in (
+                    "organization_id", "project_id", "schema_id", "version"
+                )):
+                    raise ValueError("scientific schema version already exists")
+            stored = copy.deepcopy(row)
+            stored.setdefault("id", str(uuid.uuid4()))
+            stored.setdefault("created_at", _now())
+            self.scientific_dataset_schemas[stored["id"]] = stored
+            return copy.deepcopy(stored)
+
+    def get_scientific_schema(self, organization_id: str, schema_row_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self.scientific_dataset_schemas.get(schema_row_id)
+            if row is None or row.get("organization_id") != organization_id:
+                return None
+            return copy.deepcopy(row)
+
+    def list_scientific_schemas(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                copy.deepcopy(row)
+                for row in self.scientific_dataset_schemas.values()
+                if row.get("organization_id") == organization_id
+                and row.get("project_id") == project_id
+            ]
+            return sorted(rows, key=lambda row: (row.get("schema_id", ""), row.get("version", "")))

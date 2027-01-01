@@ -15,6 +15,7 @@ from typing import Any, BinaryIO, TextIO
 
 from industrial_measurement_traceability.core.service import UNIT_NORMALIZERS, InMemoryAppendOnlyEventStore
 from industrial_measurement_traceability.core.contract_v1 import canonical_v1_bytes
+from industrial_measurement_traceability.scientific_data.configuration import ScientificDatasetSchema
 from .contracts import Anomaly, CsvImportSpec, ImportReceipt, ImportResult, CONTRACT_VERSION
 
 
@@ -108,6 +109,8 @@ class CsvIngestionService:
             ref_col = targets[spec.reference_column]
             if ref_col.value_type not in {"number", "integer"}:
                 raise CsvImportError("reference_column must be numeric")
+            if ref_col.unit_policy != "normalize":
+                raise CsvImportError("reference comparisons require unit_policy='normalize'")
             if ref_col.unit is None:
                 raise CsvImportError("reference_column must declare a unit")
             if _unit_entry(spec.reference_column, spec.reference_unit) is None:  # type: ignore[arg-type]
@@ -121,10 +124,43 @@ class CsvIngestionService:
         for col in spec.columns:
             if col.value_type not in types:
                 raise CsvImportError(f"unsupported value type for {col.source}")
-            if col.unit is not None and not any(
+            if col.unit_policy not in {"normalize", "declared_only"}:
+                raise CsvImportError(f"unsupported unit_policy for {col.source}")
+            if col.unit_policy == "declared_only" and (
+                col.unit is None or col.value_type not in {"number", "integer"}
+            ):
+                raise CsvImportError("declared_only requires an explicit unit on a numeric column")
+            if col.unit is not None and col.unit_policy == "normalize" and not any(
                 q == col.target and u == col.unit for (q, u) in UNIT_NORMALIZERS
             ):
                 raise CsvImportError(f"unit is not explicit/supported for quantity {col.target!r}")
+
+    @staticmethod
+    def validate_schema_binding(spec: CsvImportSpec, schema: ScientificDatasetSchema) -> None:
+        """Check the explicit CSV mapping against the selected immutable schema."""
+        definitions = {variable.key: variable for variable in schema.variables}
+        columns = {column.target: column for column in spec.columns}
+        if not schema.allow_extra_fields and set(columns) - set(definitions):
+            raise CsvImportError("CSV mapping contains fields not declared by the scientific schema")
+        compatible_types = {
+            "string": {"string"},
+            "category": {"string"},
+            "date": {"string"},
+            "datetime": {"string"},
+            "number": {"number", "integer"},
+            "integer": {"integer"},
+            "boolean": {"boolean"},
+        }
+        for variable in schema.variables:
+            column = columns.get(variable.key)
+            if column is None:
+                if variable.required:
+                    raise CsvImportError(f"required scientific field {variable.key!r} is not mapped")
+                continue
+            if column.value_type not in compatible_types[variable.value_type]:
+                raise CsvImportError(f"CSV type is incompatible with scientific field {variable.key!r}")
+            if column.unit != variable.unit:
+                raise CsvImportError(f"CSV unit must exactly match the declared unit for {variable.key!r}")
 
     # ------------------------------------------------------------------
     # Path safety
@@ -198,8 +234,11 @@ class CsvIngestionService:
         spec: CsvImportSpec,
         *,
         owner_id: str = "synthetic-csv-owner",
+        dataset_schema: ScientificDatasetSchema | None = None,
     ) -> ImportResult:
         self.validate_spec(spec)
+        if dataset_schema is not None:
+            self.validate_schema_binding(spec, dataset_schema)
         p = self._safe_input(path)
         raw, h0, _, too_large = self._read_stream(p, spec)
         anomalies: list[Anomaly] = []
@@ -265,6 +304,19 @@ class CsvIngestionService:
             total_rows, rejected_rows = self._process_rows(
                 matrix, headers, stripped_headers, spec, wanted, records, anomalies
             )
+            if dataset_schema is not None:
+                schema_valid_records: list[dict[str, Any]] = []
+                for record in records:
+                    validation = dataset_schema.validate_observation(record["mapped"])
+                    if validation.valid:
+                        schema_valid_records.append(record)
+                        continue
+                    for issue in validation.issues:
+                        anomalies.append(Anomaly(
+                            f"SCIENTIFIC_SCHEMA_{issue.code}", "FAIL", int(record["row"]),
+                            issue.variable, issue.message,
+                        ))
+                records[:] = schema_valid_records
         else:
             # Structural errors prevent reliable interpretation: count data
             # rows for transparency but accept none.
@@ -337,7 +389,10 @@ class CsvIngestionService:
                     row_bad = True
                     continue
                 normalized[col.target] = parsed
-                if col.unit is not None and col.value_type in {"number", "integer"}:
+                if col.unit is not None and col.value_type in {"number", "integer"} and col.unit_policy == "declared_only":
+                    normalized[f"{col.target}__declared_unit"] = col.unit
+                    normalized[f"{col.target}__unit_conversion"] = "NOT_PERFORMED"
+                elif col.unit is not None and col.value_type in {"number", "integer"}:
                     unit_name, transform, transform_id = UNIT_NORMALIZERS[(col.target, col.unit)]
                     normalized[f"{col.target}__normalized"] = transform(float(parsed))
                     normalized[f"{col.target}__unit"] = unit_name

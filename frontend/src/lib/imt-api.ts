@@ -22,6 +22,10 @@ export interface ImtImportSummary {
   row_count: number | null;
   accepted_count: number | null;
   rejected_count: number | null;
+  scientific_project_id?: string | null;
+  scientific_schema_id?: string | null;
+  scientific_schema_version?: string | null;
+  scientific_schema_sha256?: string | null;
   created_at: string;
   completed_at: string | null;
 }
@@ -56,6 +60,8 @@ export interface ImtVerifyResult {
   report_valid: boolean | null;
   source_hashes_consistent: boolean;
   receipt_verifiable: boolean;
+  receipt_hash_valid?: boolean;
+  schema_reference_valid?: boolean;
   event_count: number;
 }
 
@@ -67,6 +73,30 @@ export interface ImtCreateImportResult {
   row_count?: number | null;
   accepted_count?: number | null;
   rejected_count?: number | null;
+  scientific_schema?: ImtScientificSchemaReference | null;
+}
+
+export interface ImtScientificSchemaReference {
+  project_id: string;
+  scientific_schema_id: string;
+  schema_id: string;
+  version: string;
+  schema_sha256: string;
+  contract_version: string;
+}
+
+export interface ImtScientificSchema {
+  scientific_schema_id: string;
+  organization_id: string;
+  project_id: string;
+  schema_id: string;
+  version: string;
+  discipline_id: string;
+  title: string;
+  contract_version: string;
+  schema_sha256: string;
+  schema: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface AuthSession {
@@ -252,6 +282,12 @@ async function parseError(response: Response, context: ErrorContext = "api"): Pr
       "Vous n'appartenez pas à l'organisation demandée.",
     organization_id_required:
       "Plusieurs organisations sont associées à ce compte ; sélection requise côté backend.",
+    monitoring_project_not_found: "Projet introuvable ou non accessible pour votre organisation.",
+    scientific_schema_not_found: "Schéma scientifique introuvable ou non accessible pour votre organisation/projet.",
+    scientific_schema_version_exists: "Cette version de schéma existe déjà. Créez une nouvelle version sémantique.",
+    invalid_scientific_schema: "Le schéma ne respecte pas le contrat scientifique versionné.",
+    scientific_schema_mapping_invalid: "Le mapping CSV ne correspond pas aux champs, types ou unités du schéma.",
+    scientific_link_required: "Sélectionnez ensemble un projet et un schéma versionné, ou aucun des deux.",
     import_not_found: "Import introuvable ou non accessible pour votre organisation.",
     report_not_found: "Rapport non disponible pour cet import.",
     receipt_not_found: "Reçu de traçabilité non disponible pour cet import.",
@@ -444,11 +480,19 @@ export async function listImports(accessToken: string): Promise<ImtImportSummary
   return data.imports ?? [];
 }
 
-/** Envoie les champs multipart exacts exposés par FastAPI: `file` et `spec`. */
-export function buildImportFormData(file: File, spec: string): FormData {
+/** Multipart FastAPI: fichier, mapping et, en option, références projet/schéma. */
+export function buildImportFormData(
+  file: File,
+  spec: string,
+  schemaLink?: { project_id: string; scientific_schema_id: string },
+): FormData {
   const form = new FormData();
   form.append("file", file, file.name);
   form.append("spec", spec);
+  if (schemaLink) {
+    form.append("project_id", schemaLink.project_id);
+    form.append("scientific_schema_id", schemaLink.scientific_schema_id);
+  }
   return form;
 }
 
@@ -456,10 +500,31 @@ export async function createImport(
   accessToken: string,
   file: File,
   spec: string,
+  schemaLink?: { project_id: string; scientific_schema_id: string },
 ): Promise<ImtCreateImportResult> {
   return apiFetch<ImtCreateImportResult>("/api/v1/imports", accessToken, {
     method: "POST",
-    body: buildImportFormData(file, spec),
+    body: buildImportFormData(file, spec, schemaLink),
+  });
+}
+
+export async function listScientificSchemas(accessToken: string, projectId: string): Promise<ImtScientificSchema[]> {
+  const query = new URLSearchParams({ project_id: projectId });
+  const data = await apiFetch<{ schemas: ImtScientificSchema[] }>(
+    `/api/v1/scientific-schemas?${query.toString()}`, accessToken,
+  );
+  return data.schemas ?? [];
+}
+
+export async function createScientificSchema(
+  accessToken: string,
+  projectId: string,
+  schema: Record<string, unknown>,
+): Promise<ImtScientificSchema> {
+  return apiFetch<ImtScientificSchema>("/api/v1/scientific-schemas", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project_id: projectId, schema }),
   });
 }
 

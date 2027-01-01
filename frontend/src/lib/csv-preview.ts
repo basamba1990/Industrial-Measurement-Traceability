@@ -5,7 +5,10 @@ export interface CsvPreview {
 }
 
 export interface CsvImportSpecShape {
-  columns: Array<{ source: string; target: string; required?: boolean; value_type?: string; unit?: string }>;
+  columns: Array<{
+    source: string; target: string; required?: boolean; value_type?: string; unit?: string;
+    unit_policy?: "normalize" | "declared_only";
+  }>;
   timestamp: { column: string };
   delimiter?: string;
   [key: string]: unknown;
@@ -94,6 +97,12 @@ export function validateImportSpec(raw: unknown, headers: string[], expectedDeli
     }
     if (!sources.has(column.source)) issues.push(`La colonne source « ${column.source} » n’existe pas dans le fichier.`);
     if (!column.target.trim()) issues.push(`La cible de columns[${index}] est vide.`);
+    if (column.unit_policy !== undefined && !["normalize", "declared_only"].includes(column.unit_policy)) {
+      issues.push(`columns[${index}].unit_policy doit être « normalize » ou « declared_only ».`);
+    }
+    if (column.unit_policy === "declared_only" && (!column.unit || !["number", "integer"].includes(column.value_type ?? ""))) {
+      issues.push(`columns[${index}] : declared_only exige une unité explicite et un type numérique.`);
+    }
   }
   if (!spec.timestamp || typeof spec.timestamp.column !== "string" || !spec.timestamp.column.trim()) {
     issues.push("Indiquez timestamp.column dans la spécification.");

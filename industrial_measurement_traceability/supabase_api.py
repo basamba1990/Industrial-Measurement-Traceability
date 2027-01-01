@@ -39,6 +39,7 @@ from .csv_ingestion.contracts import ColumnSpec, CsvImportSpec, TimestampSpec
 from .csv_ingestion.service import CsvImportError, CsvIngestionService
 from .monitoring.routes import build_monitoring_router
 from .monitoring.service import MonitoringService
+from .scientific_data.configuration import ScientificDatasetSchema
 from .storage.memory_repository import MemoryIMTRepository
 from .onboarding import MemoryOnboardingStore, OnboardingService, build_onboarding_router
 
@@ -205,6 +206,7 @@ def spec_from_json(raw: dict[str, Any]) -> CsvImportSpec:
             required=bool(c.get("required", True)),
             value_type=str(c.get("value_type", "string")),
             unit=c.get("unit"),
+            unit_policy=str(c.get("unit_policy", "normalize")),
         )
         for c in columns_raw
     )
@@ -229,6 +231,10 @@ def spec_from_json(raw: dict[str, Any]) -> CsvImportSpec:
     )
 
 
+class DuplicateScientificSchemaVersion(ValueError):
+    pass
+
+
 class SupabaseImportService:
     """Orchestrates P0 CSV ingestion and persists evidence per organization."""
 
@@ -247,6 +253,69 @@ class SupabaseImportService:
         # the private `imt-imports` bucket via the service_role key
         # (server-side only). None disables the upload (local/tests).
         self.storage_uploader = storage_uploader
+
+    def create_scientific_schema(
+        self, *, user_id: str, organization_id: str, project_id: str, payload: Any
+    ) -> dict[str, Any]:
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        try:
+            schema = ScientificDatasetSchema.from_dict(payload)
+            schema_json = schema.to_dict()
+            if len(json.dumps(schema_json, ensure_ascii=False, sort_keys=True).encode("utf-8")) > 1_000_000:
+                raise ValueError("scientific schema exceeds the persisted contract size limit")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail={"error": "invalid_scientific_schema"}) from exc
+        row = {
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "schema_id": schema.schema_id,
+            "version": schema.version,
+            "discipline_id": schema.discipline_id,
+            "title": schema.title,
+            "contract_version": schema.contract_version,
+            "schema_sha256": sha256_v1_hex(schema_json),
+            "schema_json": schema_json,
+            "created_by": user_id,
+            "created_at": _now(),
+        }
+        try:
+            stored = self.repository.create_scientific_schema(row)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail={"error": "scientific_schema_version_exists"}) from exc
+        return self._scientific_schema_response(stored)
+
+    @staticmethod
+    def _scientific_schema_response(row: dict[str, Any]) -> dict[str, Any]:
+        schema_json = row.get("schema_json")
+        if isinstance(schema_json, str):
+            schema_json = json.loads(schema_json)
+        created_at = row.get("created_at")
+        if hasattr(created_at, "isoformat"):
+            created_at = created_at.isoformat().replace("+00:00", "Z")
+        return {
+            "scientific_schema_id": str(row["id"]),
+            "organization_id": str(row["organization_id"]),
+            "project_id": str(row["project_id"]),
+            "schema_id": row["schema_id"],
+            "version": row["version"],
+            "discipline_id": row["discipline_id"],
+            "title": row["title"],
+            "contract_version": row["contract_version"],
+            "schema_sha256": str(row["schema_sha256"]).strip(),
+            "schema": schema_json,
+            "created_at": created_at,
+        }
+
+    def list_scientific_schemas(self, organization_id: str, project_id: str) -> list[dict[str, Any]]:
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        return [
+            self._scientific_schema_response(row)
+            for row in self.repository.list_scientific_schemas(organization_id, project_id)
+        ]
 
     # -- authentication / authorization ------------------------------------
     def authenticate(self, authorization: str | None) -> str:
@@ -299,10 +368,47 @@ class SupabaseImportService:
         content: bytes,
         spec: CsvImportSpec,
         idempotency_key: str | None,
+        project_id: str | None = None,
+        scientific_schema_id: str | None = None,
     ) -> dict[str, Any]:
         if len(content) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail={"error": "file_too_large"})
-        content_hash = hashlib.sha256(content).hexdigest()
+        if (project_id is None) != (scientific_schema_id is None):
+            raise HTTPException(status_code=422, detail={"error": "scientific_link_required"})
+        schema_row = None
+        dataset_schema = None
+        scientific_reference = None
+        if scientific_schema_id is not None and project_id is not None:
+            schema_row = self.repository.get_scientific_schema(organization_id, scientific_schema_id)
+            if schema_row is None or str(schema_row.get("project_id")) != str(project_id):
+                raise HTTPException(status_code=404, detail={"error": "scientific_schema_not_found"})
+            stored_schema = schema_row.get("schema_json")
+            if isinstance(stored_schema, str):
+                try:
+                    stored_schema = json.loads(stored_schema)
+                except json.JSONDecodeError as exc:
+                    raise HTTPException(status_code=409, detail={"error": "scientific_schema_integrity_error"}) from exc
+            try:
+                dataset_schema = ScientificDatasetSchema.from_dict(stored_schema)
+                expected_hash = sha256_v1_hex(dataset_schema.to_dict())
+                if not hmac.compare_digest(expected_hash, str(schema_row.get("schema_sha256", "")).strip()):
+                    raise ValueError("stored schema hash mismatch")
+                self.csv_service.validate_spec(spec)
+                self.csv_service.validate_schema_binding(spec, dataset_schema)
+            except (TypeError, ValueError, CsvImportError) as exc:
+                raise HTTPException(status_code=422, detail={"error": "scientific_schema_mapping_invalid"}) from exc
+            scientific_reference = {
+                "project_id": str(project_id),
+                "scientific_schema_id": str(schema_row["id"]),
+                "schema_id": dataset_schema.schema_id,
+                "version": dataset_schema.version,
+                "schema_sha256": str(schema_row["schema_sha256"]).strip(),
+                "contract_version": dataset_schema.contract_version,
+            }
+        request_digest = content
+        if scientific_reference is not None:
+            request_digest += b"\x00" + str(project_id).encode() + b"\x00" + str(scientific_schema_id).encode()
+        content_hash = hashlib.sha256(request_digest).hexdigest()
 
         if idempotency_key is not None:
             if not _IDEMPOTENCY_RE.fullmatch(idempotency_key):
@@ -344,6 +450,10 @@ class SupabaseImportService:
             "storage_path": None,
             "spec_json": asdict(spec),
             "metadata": {},
+            "scientific_project_id": scientific_reference["project_id"] if scientific_reference else None,
+            "scientific_schema_id": scientific_reference["scientific_schema_id"] if scientific_reference else None,
+            "scientific_schema_version": scientific_reference["version"] if scientific_reference else None,
+            "scientific_schema_sha256": scientific_reference["schema_sha256"] if scientific_reference else None,
             "created_at": _now(),
             "updated_at": _now(),
             "completed_at": None,
@@ -365,7 +475,7 @@ class SupabaseImportService:
                 csv_path = Path(tmp) / "source.csv"
                 csv_path.write_bytes(content)
                 result = self.csv_service.import_file(
-                    csv_path, spec, owner_id=organization_id
+                    csv_path, spec, owner_id=organization_id, dataset_schema=dataset_schema
                 )
         except CsvImportError as exc:
             self.repository.update_import(
@@ -445,14 +555,15 @@ class SupabaseImportService:
                 for event in result.receipt.event_chain
             ],
         )
-        receipt_hash = sha256_v1_hex(
-            {
-                "trace_id": result.receipt.trace_id,
-                "status": result.status,
-                "report_sha256": result.report_sha256,
-                "source_sha256_initial": result.source_sha256_initial,
-            }
-        )
+        receipt_hash_payload = {
+            "trace_id": result.receipt.trace_id,
+            "status": result.status,
+            "report_sha256": result.report_sha256,
+            "source_sha256_initial": result.source_sha256_initial,
+        }
+        if scientific_reference is not None:
+            receipt_hash_payload["scientific_schema"] = scientific_reference
+        receipt_hash = sha256_v1_hex(receipt_hash_payload)
         head_hash = (
             result.receipt.event_chain[-1]["event_hash"]
             if result.receipt.event_chain
@@ -474,6 +585,7 @@ class SupabaseImportService:
                     "row_count": result.row_count,
                     "accepted_count": result.accepted_count,
                     "rejected_count": result.rejected_count,
+                    **({"scientific_schema": scientific_reference} if scientific_reference else {}),
                 },
                 "report_json": report_json,
                 "receipt_hash": receipt_hash,
@@ -499,6 +611,7 @@ class SupabaseImportService:
             "comparison_fail_count": result.comparison_fail_count,
             "comparison_not_applicable_count": result.comparison_not_applicable_count,
             "storage_path": storage_path,
+            "scientific_schema": scientific_reference,
             "created_at": now,
         }
         if idempotency_key is not None:
@@ -523,6 +636,10 @@ class SupabaseImportService:
                 "rejected_count": row.get("rejected_count"),
                 "created_at": row["created_at"],
                 "completed_at": row.get("completed_at"),
+                "scientific_project_id": row.get("scientific_project_id"),
+                "scientific_schema_id": row.get("scientific_schema_id"),
+                "scientific_schema_version": row.get("scientific_schema_version"),
+                "scientific_schema_sha256": str(row.get("scientific_schema_sha256")).strip() if row.get("scientific_schema_sha256") else None,
             }
             for row in self.repository.list_imports(organization_id)
         ]
@@ -554,6 +671,10 @@ class SupabaseImportService:
             "created_at": row["created_at"],
             "updated_at": row.get("updated_at"),
             "completed_at": row.get("completed_at"),
+            "scientific_project_id": row.get("scientific_project_id"),
+            "scientific_schema_id": row.get("scientific_schema_id"),
+            "scientific_schema_version": row.get("scientific_schema_version"),
+            "scientific_schema_sha256": str(row.get("scientific_schema_sha256")).strip() if row.get("scientific_schema_sha256") else None,
         }
 
     def list_records(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
@@ -650,12 +771,34 @@ class SupabaseImportService:
             row.get("source_sha256_initial") is not None
             and row.get("source_sha256_initial") == row.get("source_sha256_final")
         )
+        schema_reference_valid = True
+        if row.get("scientific_schema_id") is not None:
+            schema = self.repository.get_scientific_schema(organization_id, str(row["scientific_schema_id"]))
+            schema_reference_valid = bool(
+                schema
+                and str(schema.get("project_id")) == str(row.get("scientific_project_id"))
+                and str(schema.get("version")) == str(row.get("scientific_schema_version"))
+                and str(schema.get("schema_sha256", "")).strip() == str(row.get("scientific_schema_sha256", "")).strip()
+            )
+        receipt_hash_valid = False
+        if receipt is not None and receipt.get("receipt_json") is not None:
+            receipt_payload = {
+                "trace_id": row["trace_id"],
+                "status": row.get("result_status"),
+                "report_sha256": row.get("report_sha256"),
+                "source_sha256_initial": row.get("source_sha256_initial"),
+            }
+            if row.get("scientific_schema_id") is not None:
+                receipt_payload["scientific_schema"] = receipt["receipt_json"].get("scientific_schema")
+            receipt_hash_valid = sha256_v1_hex(receipt_payload) == str(receipt.get("receipt_hash", "")).strip()
         valid = bool(
             receipt is not None
             and chain_ok
             and hashes_consistent
             and report_valid is True
             and receipt.get("verifiable", False)
+            and receipt_hash_valid
+            and schema_reference_valid
         )
         return {
             "import_id": import_id,
@@ -666,6 +809,8 @@ class SupabaseImportService:
             "report_valid": report_valid,
             "source_hashes_consistent": hashes_consistent,
             "receipt_verifiable": bool(receipt and receipt.get("verifiable", False)),
+            "receipt_hash_valid": receipt_hash_valid,
+            "schema_reference_valid": schema_reference_valid,
             "event_count": len(events),
             "integrity_note": (
                 "SHA-256 verification proves internal consistency only; it is "
@@ -731,6 +876,38 @@ def create_supabase_app(
                 ) from exc
         return {"status": "ready", "service": "imt-p1-imports"}
 
+    @api.get("/api/v1/scientific-schemas")
+    async def list_scientific_schemas(
+        project_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        schemas = service.list_scientific_schemas(organization_id, project_id)
+        return {"organization_id": organization_id, "schemas": schemas, "count": len(schemas)}
+
+    @api.post("/api/v1/scientific-schemas")
+    async def create_scientific_schema(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> JSONResponse:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        try:
+            body = json.loads(await request.body())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail={"error": "invalid_json"}) from exc
+        if not isinstance(body, dict) or not isinstance(body.get("project_id"), str):
+            raise HTTPException(status_code=422, detail={"error": "invalid_request"})
+        created = service.create_scientific_schema(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=body["project_id"],
+            payload=body.get("schema"),
+        )
+        return JSONResponse(created, status_code=201)
+
     @api.post("/api/v1/imports")
     async def create_import(
         request: Request,
@@ -739,10 +916,14 @@ def create_supabase_app(
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         file: UploadFile | None = File(default=None),
         spec: str | None = Form(default=None),
+        project_id: str | None = Form(default=None),
+        scientific_schema_id: str | None = Form(default=None),
     ) -> JSONResponse:
         user_id, organization_id = _context(authorization, x_organization_id)
         service.require_write(user_id, organization_id)
         content_type = request.headers.get("content-type", "")
+        linked_project_id: str | None = project_id
+        linked_schema_id: str | None = scientific_schema_id
         if file is not None:
             content = await file.read()
             filename = file.filename or "import.csv"
@@ -764,6 +945,8 @@ def create_supabase_app(
                 raise HTTPException(status_code=400, detail={"error": "csv_required"})
             content = csv_text.encode("utf-8")
             filename = str(body.get("filename") or "import.csv")
+            linked_project_id = body.get("project_id")
+            linked_schema_id = body.get("scientific_schema_id")
             try:
                 spec_obj = spec_from_json(body.get("spec") or {})
             except (KeyError, TypeError, CsvImportError) as exc:
@@ -777,6 +960,8 @@ def create_supabase_app(
             content=content,
             spec=spec_obj,
             idempotency_key=idempotency_key,
+            project_id=linked_project_id,
+            scientific_schema_id=linked_schema_id,
         )
         return JSONResponse(result, status_code=201)
 
