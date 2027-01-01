@@ -6,14 +6,26 @@ import {
   AlertTriangle, CheckCircle2, FileUp, Loader2, LogOut, RefreshCw, ShieldCheck,
 } from "lucide-react";
 import {
-  apiConfigured, authConfigured, createImport, getImport, getReceipt, getReport, listAnomalies,
-  listImports, loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
+  apiConfigured, authConfigured, createImport, createScientificSchema, getImport, getReceipt, getReport, listAnomalies,
+  listImports, listMonitoringProjects, listScientificSchemas, loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
   type AuthSession, type ImtAnomaly, type ImtCreateImportResult, type ImtImportDetail, type ImtReceipt,
-  type ImtImportSummary, type ImtReport, type ImtVerifyResult,
+  type ImtImportSummary, type ImtReport, type ImtVerifyResult, type ImtScientificSchema, type MonitoringProject,
 } from "@/lib/imt-api";
 import { parseCsvPreview, validateImportSpec, type CsvPreview } from "@/lib/csv-preview";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const NEW_SCHEMA_TEMPLATE = JSON.stringify({
+  contract_version: "imt-scientific-dataset.v1",
+  schema_id: "mil.field-trial",
+  version: "1.0.0",
+  discipline_id: "agronomy",
+  title: "Jeu de données agronomiques",
+  allow_extra_fields: false,
+  variables: [
+    { key: "observed_at", label: "Date d’observation", value_type: "datetime", required: true },
+    { key: "yield", label: "Rendement", value_type: "number", required: true, unit: "kg/ha" },
+  ],
+}, null, 2);
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -46,6 +58,12 @@ export default function ImportsPage() {
   const [spec, setSpec] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [uploadResult, setUploadResult] = useState<ImtCreateImportResult | null>(null);
+  const [projects, setProjects] = useState<MonitoringProject[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [schemas, setSchemas] = useState<ImtScientificSchema[]>([]);
+  const [selectedSchemaId, setSelectedSchemaId] = useState("");
+  const [schemaDraft, setSchemaDraft] = useState(NEW_SCHEMA_TEMPLATE);
+  const [schemaSaving, setSchemaSaving] = useState(false);
   const specIssues = useMemo(() => preview ? importSpecErrors(spec, preview.headers, delimiter) : [], [spec, preview, delimiter]);
 
   useEffect(() => {
@@ -79,6 +97,24 @@ export default function ImportsPage() {
   useEffect(() => {
     if (session) void Promise.resolve().then(() => refresh(session.accessToken));
   }, [session, refresh]);
+
+  useEffect(() => {
+    if (!session) { setProjects([]); return; }
+    let active = true;
+    void listMonitoringProjects(session.accessToken).then((items) => {
+      if (active) setProjects(items);
+    }).catch((err) => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !selectedProjectId) { setSchemas([]); return; }
+    let active = true;
+    void listScientificSchemas(session.accessToken, selectedProjectId).then((items) => {
+      if (active) setSchemas(items);
+    }).catch((err) => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [session, selectedProjectId]);
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault();
@@ -122,7 +158,11 @@ export default function ImportsPage() {
     if (!session || !file || !preview || specIssues.length || !confirmed) return;
     setBusy(true); setError(null); setUploadResult(null);
     try {
-      const result = await createImport(session.accessToken, file, spec);
+      const selectedSchema = schemas.find((item) => item.scientific_schema_id === selectedSchemaId);
+      const schemaLink = selectedSchema && selectedProjectId
+        ? { project_id: selectedProjectId, scientific_schema_id: selectedSchema.scientific_schema_id }
+        : undefined;
+      const result = await createImport(session.accessToken, file, spec, schemaLink);
       setUploadResult(result);
       setFile(null); setPreview(null); setSpec(""); setConfirmed(false);
       setSelected(null); setAnomalies([]); setReport(null); setReceipt(null); setVerify(null);
@@ -130,6 +170,20 @@ export default function ImportsPage() {
     } catch (err) {
       setError(errorText(err));
     } finally { setBusy(false); }
+  }
+
+  async function saveScientificSchema() {
+    if (!session || !selectedProjectId) return;
+    setSchemaSaving(true); setError(null);
+    try {
+      const payload = JSON.parse(schemaDraft) as Record<string, unknown>;
+      const created = await createScientificSchema(session.accessToken, selectedProjectId, payload);
+      setSchemas((current) => [...current.filter((item) => item.scientific_schema_id !== created.scientific_schema_id), created]);
+      setSelectedSchemaId(created.scientific_schema_id);
+      setSchemaDraft(NEW_SCHEMA_TEMPLATE);
+    } catch (err) {
+      setError(errorText(err));
+    } finally { setSchemaSaving(false); }
   }
 
   async function openImport(summary: ImtImportSummary) {
@@ -164,6 +218,7 @@ export default function ImportsPage() {
   function logout() {
     void signOut(session);
     setSession(null); setImports([]); setSelected(null); setReport(null); setReceipt(null); setAnomalies([]); setVerify(null);
+    setProjects([]); setSchemas([]); setSelectedProjectId(""); setSelectedSchemaId("");
   }
 
   return (
@@ -192,6 +247,7 @@ export default function ImportsPage() {
         <CheckCircle2 size={18} /><div><strong>Import créé</strong><p>Identifiant {uploadResult.import_id} · état {uploadResult.status}
           {uploadResult.row_count != null ? ` · ${uploadResult.row_count} lignes` : ""}
           {uploadResult.accepted_count != null ? ` · ${uploadResult.accepted_count} acceptées` : ""}
+          {uploadResult.scientific_schema ? ` · ${uploadResult.scientific_schema.schema_id} v${uploadResult.scientific_schema.version}` : " · sans schéma scientifique lié"}
         </p></div>
       </div>}
 
@@ -220,6 +276,42 @@ export default function ImportsPage() {
             <p className="card-subtitle">Fichier CSV jusqu’à 25 Mio · les cibles doivent être déclarées dans votre mapping.</p></div>
           </div>
           <form onSubmit={(event) => void submitImport(event)}>
+            <div className="preview-banner" style={{ marginTop: 14 }}>
+              <div style={{ width: "100%" }}>
+                <strong>Projet de recherche et schéma de données</strong>
+                <p className="card-subtitle" style={{ marginTop: 5 }}>Le lien est facultatif pour les imports historiques/génériques. Pour lier un import, choisissez un projet et une version immuable; le backend vérifie leur appartenance à votre organisation.</p>
+                <label htmlFor="scientific-project" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Projet scientifique</label>
+                <select id="scientific-project" value={selectedProjectId} disabled={busy || schemaSaving}
+                  onChange={(event) => { setSelectedProjectId(event.target.value); setSelectedSchemaId(""); setSchemas([]); }}
+                  style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }}>
+                  <option value="">Aucun projet sélectionné</option>
+                  {projects.map((project) => <option key={project.id} value={project.id}>{project.name}{project.code ? ` · ${project.code}` : ""}</option>)}
+                </select>
+                {selectedProjectId && <>
+                  <label htmlFor="scientific-schema" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Version de schéma</label>
+                  <select id="scientific-schema" value={selectedSchemaId} disabled={busy || schemaSaving}
+                    onChange={(event) => setSelectedSchemaId(event.target.value)}
+                    style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }}>
+                    <option value="">Import non lié à un schéma</option>
+                    {schemas.map((item) => <option key={item.scientific_schema_id} value={item.scientific_schema_id}>{item.schema_id} · v{item.version} · {item.title}</option>)}
+                  </select>
+                  {schemas.find((item) => item.scientific_schema_id === selectedSchemaId) && <p className="card-subtitle" style={{ marginTop: 6 }}>
+                    SHA-256 de la version : <code>{schemas.find((item) => item.scientific_schema_id === selectedSchemaId)?.schema_sha256}</code>
+                  </p>}
+                  <details style={{ marginTop: 12 }}>
+                    <summary style={{ cursor: "pointer", fontWeight: 650 }}>Enregistrer une nouvelle version de schéma</summary>
+                    <p className="card-subtitle" style={{ marginTop: 7 }}>Une version existante ne se modifie pas. Toute évolution du contenu requiert une nouvelle version sémantique.</p>
+                    <label htmlFor="scientific-schema-json" style={{ display: "block", marginTop: 9, fontSize: 12, fontWeight: 650 }}>Contrat JSON imt-scientific-dataset.v1</label>
+                    <textarea id="scientific-schema-json" value={schemaDraft} onChange={(event) => setSchemaDraft(event.target.value)} rows={11}
+                      spellCheck={false} style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 6, padding: 12, border: "1px solid var(--line)", borderRadius: 8, fontFamily: "monospace", fontSize: 11 }} />
+                    <button className="button" type="button" onClick={() => void saveScientificSchema()} disabled={schemaSaving || busy} style={{ marginTop: 9 }}>
+                      {schemaSaving ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} {schemaSaving ? "Enregistrement…" : "Enregistrer cette version"}
+                    </button>
+                  </details>
+                </>}
+              </div>
+            </div>
+            <p className="card-subtitle" style={{ marginTop: 8 }}>Pour une unité uniquement documentée, indiquez <code>unit_policy: "declared_only"</code> dans la colonne numérique. Aucune conversion n’est alors faite; les enregistrements portent explicitement <code>NOT_PERFORMED</code>. Sans ce champ, les conversions existantes restent actives.</p>
             <label style={{ display: "block", marginTop: 14, fontSize: 12, fontWeight: 650 }} htmlFor="csv-delimiter">Séparateur CSV</label>
             <select id="csv-delimiter" value={delimiter} onChange={(e) => void changeDelimiter(e.target.value)} disabled={busy}
               style={{ display: "block", width: "100%", maxWidth: 320, marginTop: 7, padding: "9px 11px" }}>
@@ -268,11 +360,12 @@ export default function ImportsPage() {
           {listLoading ? <p className="card-subtitle" role="status" style={{ marginTop: 12 }}>Chargement des imports…</p> : imports.length === 0 ?
             <p className="card-subtitle" role="status" style={{ marginTop: 12 }}>Aucune donnée : aucun import retourné par le backend.</p> :
             <div className="data-table-wrap" style={{ marginTop: 12 }}><table className="data-table"><thead><tr>
-              <th>Fichier / trace</th><th>Création</th><th>État</th><th>Lignes acceptées</th><th>Action</th>
+              <th>Fichier / trace</th><th>Création</th><th>État</th><th>Schéma versionné</th><th>Lignes acceptées</th><th>Action</th>
             </tr></thead><tbody>{imports.map((item) => <tr key={item.import_id}>
               <td><span className="table-primary">{item.source_filename ?? "Nom indisponible"}</span><span className="table-secondary">{item.trace_id}</span></td>
               <td>{item.created_at ? new Date(item.created_at).toLocaleString() : "Non disponible"}</td>
               <td>{item.status}{item.result_status ? ` · ${item.result_status}` : ""}</td>
+              <td>{item.scientific_schema_version ? `v${item.scientific_schema_version} · ${item.scientific_schema_sha256?.slice(0, 12) ?? "empreinte absente"}` : "—"}</td>
               <td>{item.accepted_count ?? "Non disponible"} / {item.row_count ?? "Non disponible"}</td>
               <td><button className="button" type="button" onClick={() => void openImport(item)} disabled={detailLoading}>Consulter</button></td>
             </tr>)}</tbody></table></div>}
@@ -285,12 +378,14 @@ export default function ImportsPage() {
           <dl className="kv-list" style={{ marginTop: 12 }}>
             <div className="kv-row"><dt className="kv-key">Empreinte SHA-256 source (hexadécimale)</dt><dd className="kv-value">{selected.source_sha256_initial ?? "Non disponible"}</dd></div>
             <div className="kv-row"><dt className="kv-key">Empreinte SHA-256 rapport</dt><dd className="kv-value">{selected.report_sha256 ?? "Non disponible"}</dd></div>
+            <div className="kv-row"><dt className="kv-key">Projet scientifique</dt><dd className="kv-value">{selected.scientific_project_id ?? "Aucun lien"}</dd></div>
+            <div className="kv-row"><dt className="kv-key">Version de schéma · SHA-256</dt><dd className="kv-value">{selected.scientific_schema_version ? `v${selected.scientific_schema_version} · ${selected.scientific_schema_sha256}` : "Aucun lien"}</dd></div>
           </dl>
           <p className="card-subtitle">Une empreinte SHA-256 permet un contrôle de cohérence du contenu; elle ne constitue ni une signature électronique, ni une certification métrologique.</p>
           <button className="button" type="button" onClick={() => void runVerify()} disabled={busy} style={{ marginTop: 12 }}>
             {busy ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} Vérifier la chaîne
           </button>
-          {verify && <p role="status" className="card-subtitle" style={{ marginTop: 10 }}>Résultat {verify.status} · chaîne d’événements {verify.event_chain_valid ? "valide" : "non valide"} · rapport {verify.report_valid === true ? "valide" : "non concluant"} · {verify.event_count} événement(s).</p>}
+          {verify && <p role="status" className="card-subtitle" style={{ marginTop: 10 }}>Résultat {verify.status} · chaîne d’événements {verify.event_chain_valid ? "valide" : "non valide"} · rapport {verify.report_valid === true ? "valide" : "non concluant"} · référence du schéma {verify.schema_reference_valid === false ? "non valide" : "valide"} · reçu SHA-256 {verify.receipt_hash_valid === false ? "non valide" : "valide"} · {verify.event_count} événement(s).</p>}
           <h3 className="card-title" style={{ marginTop: 18 }}>Anomalies ({anomalies.length})</h3>
           {anomalies.length === 0 ? <p className="card-subtitle" style={{ marginTop: 6 }}>Aucune donnée d’anomalie disponible ou enregistrée.</p> :
             <ul style={{ fontSize: 11 }}>{anomalies.map((a, index) => <li key={`${a.code}-${a.row ?? index}`}>{a.code} — ligne {a.row ?? "—"} — {a.column ?? "—"} : {a.detail}</li>)}</ul>}

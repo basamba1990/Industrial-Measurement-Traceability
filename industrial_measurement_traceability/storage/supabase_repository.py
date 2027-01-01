@@ -144,6 +144,8 @@ class SupabaseIMTRepository:
             "comparison_pass_count", "comparison_fail_count",
             "comparison_not_applicable_count", "report_sha256", "storage_path",
             "spec_json", "metadata", "created_at", "completed_at",
+            "scientific_project_id", "scientific_schema_id",
+            "scientific_schema_version", "scientific_schema_sha256",
         ]
         placeholders = ", ".join(["%s"] * len(columns))
         values = []
@@ -502,3 +504,55 @@ class SupabaseIMTRepository:
                 values,
             )
         return self.get_monitoring_row(organization_id, kind, row_id)
+
+    # -- immutable scientific dataset schemas -------------------------------
+    def create_scientific_schema(self, row: dict[str, Any]) -> dict[str, Any]:
+        stored = copy.deepcopy(row)
+        stored.setdefault("id", str(uuid.uuid4()))
+        stored.setdefault("created_at", _now())
+        columns = [
+            "id", "organization_id", "project_id", "schema_id", "version",
+            "discipline_id", "title", "contract_version", "schema_sha256",
+            "schema_json", "created_by", "created_at",
+        ]
+        values = [
+            json.dumps(stored["schema_json"]) if key == "schema_json" else stored.get(key)
+            for key in columns
+        ]
+        placeholders = ", ".join(["%s"] * len(columns))
+        try:
+            with self._cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO imt.scientific_dataset_schemas ({', '.join(columns)}) "
+                    f"VALUES ({placeholders})",
+                    values,
+                )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) == "23505":
+                raise ValueError("scientific schema version already exists") from exc
+            raise
+        return stored
+
+    def get_scientific_schema(
+        self, organization_id: str, schema_row_id: str
+    ) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.scientific_dataset_schemas "
+                "WHERE organization_id = %s AND id = %s LIMIT 1",
+                (organization_id, schema_row_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def list_scientific_schemas(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.scientific_dataset_schemas "
+                "WHERE organization_id = %s AND project_id = %s "
+                "ORDER BY schema_id, version",
+                (organization_id, project_id),
+            )
+            return self._rows(cur)

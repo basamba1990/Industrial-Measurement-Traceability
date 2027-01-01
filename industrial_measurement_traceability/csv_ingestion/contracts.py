@@ -20,6 +20,9 @@ class ColumnSpec:
     required: bool = True
     value_type: str = "string"
     unit: str | None = None
+    # "normalize" preserves the current UNIT_NORMALIZERS behavior. The
+    # opt-in "declared_only" mode records the stated unit without conversion.
+    unit_policy: str = "normalize"
 
 
 @dataclass(frozen=True)
