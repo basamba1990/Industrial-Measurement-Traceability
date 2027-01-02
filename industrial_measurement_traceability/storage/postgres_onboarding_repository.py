@@ -227,7 +227,12 @@ class PostgresOnboardingRepository:
             if cur.fetchone():
                 raise Conflict("pending_request_exists")
             cur.execute("INSERT INTO imt.membership_requests (organization_id, requester_user_id, relationship) VALUES (%s,%s,%s) RETURNING *", (organization_id, requester_user_id, relationship))
-            return self._one(cur) or {}
+            created = self._one(cur) or {}
+            # Notification queued in-app only; no email is claimed sent.
+            cur.execute("INSERT INTO imt.outbox_events (event_type, organization_id, aggregate_id, payload) VALUES (%s,%s,%s,%s::jsonb)",
+                        ("membership_request.created", organization_id, created.get("id"), json.dumps({"membership_request_id": str(created.get("id"))})))
+            self._audit(cur, requester_user_id, organization_id, "membership_request_created", "membership_request", str(created.get("id")))
+            return created
 
     def list_membership_requests(self, *, requester_user_id: str | None = None,
                                  actor_user_id: str | None = None,
@@ -249,7 +254,7 @@ class PostgresOnboardingRepository:
     def cancel_membership_request(self, actor_user_id: str, request_id: str) -> dict[str, Any]:
         with self._cursor() as cur:
             row = self._locked_request(cur, "membership_requests", request_id)
-            if not row or row["requester_user_id"] != actor_user_id or row["status"] != "pending":
+            if not row or str(row["requester_user_id"]) != str(actor_user_id) or row["status"] != "pending":
                 raise NotFound("request_not_found")
             cur.execute("UPDATE imt.membership_requests SET status='cancelled' WHERE id=%s RETURNING *", (request_id,))
             result = self._one(cur) or {}
@@ -262,6 +267,8 @@ class PostgresOnboardingRepository:
             if not row:
                 raise NotFound("request_not_found")
             self._authorize(cur, actor_user_id, row["organization_id"], admin=True)
+            if str(row["requester_user_id"]) == str(actor_user_id):
+                raise Forbidden("self_approval_forbidden")
             if row["status"] != "pending":
                 raise Conflict("request_not_pending")
             if approve:
@@ -271,6 +278,8 @@ class PostgresOnboardingRepository:
             status = "approved" if approve else "rejected"
             cur.execute("UPDATE imt.membership_requests SET status=%s, decided_by=%s, decided_at=now() WHERE id=%s RETURNING *", (status, actor_user_id, request_id))
             result = self._one(cur) or {}
+            cur.execute("INSERT INTO imt.outbox_events (event_type, organization_id, aggregate_id, payload) VALUES (%s,%s,%s,%s::jsonb)",
+                        (f"membership_request.{status}", row["organization_id"], request_id, json.dumps({"membership_request_id": request_id, "decision": status})))
             self._audit(cur, actor_user_id, row["organization_id"], "membership_request_decided", "membership_request", request_id, {"decision": status})
             return result
 

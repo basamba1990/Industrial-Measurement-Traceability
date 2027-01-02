@@ -32,11 +32,12 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from .core.contract_v1 import sha256_v1_hex
 from .csv_ingestion.contracts import ColumnSpec, CsvImportSpec, TimestampSpec
 from .csv_ingestion.service import CsvImportError, CsvIngestionService
+from .millet_demo.excel_io import ExcelImportError, inspect_workbook, sheet_to_csv_bytes
 from .monitoring.routes import build_monitoring_router
 from .monitoring.service import MonitoringService
 from .scientific_data.configuration import ScientificDatasetSchema
@@ -45,6 +46,49 @@ from .onboarding import MemoryOnboardingStore, OnboardingService, build_onboardi
 
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+_EXCEL_MAGIC = b"PK\x03\x04"
+_NAIVE_DT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _normalize_excel_timestamp_csv(csv_bytes: bytes, timestamp_column: str,
+                                   date_only_columns: tuple[str, ...] = ()) -> bytes:
+    """Normalise les dates Excel selon le type déclaré dans le spec.
+
+    Conversions documentées, limitées aux colonnes concernées :
+    - colonne horodatage du spec : ``YYYY-MM-DDTHH:MM:SS`` -> ``...Z`` et
+      ``YYYY-MM-DD`` -> ``...T00:00:00Z`` (le pipeline exige un fuseau) ;
+    - colonnes ``date`` du schéma : un datetime Excel à minuit est ramené à
+      ``YYYY-MM-DD`` (le schéma date refuse l'heure).
+    Aucune autre cellule n'est modifiée ; le .xlsx source n'est jamais altéré.
+    """
+    import csv as _csv
+    import io as _io
+
+    text = csv_bytes.decode("utf-8")
+    reader = _csv.reader(_io.StringIO(text))
+    rows = list(reader)
+    if not rows:
+        return csv_bytes
+    headers = rows[0]
+    idx = headers.index(timestamp_column) if timestamp_column in headers else None
+    date_idx = [headers.index(c) for c in date_only_columns if c in headers]
+    for row in rows[1:]:
+        if idx is not None and idx < len(row):
+            value = row[idx].strip()
+            if _NAIVE_DT_RE.match(value):
+                row[idx] = value + "Z"
+            elif _DATE_ONLY_RE.match(value):
+                row[idx] = value + "T00:00:00Z"
+        for j in date_idx:
+            if j < len(row):
+                value = row[j].strip()
+                if _NAIVE_DT_RE.match(value) and value.endswith("T00:00:00"):
+                    row[j] = value[:10]
+    buf = _io.StringIO()
+    writer = _csv.writer(buf, lineterminator="\n")
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8")
 
 
 class TokenVerifier(Protocol):
@@ -253,6 +297,11 @@ class SupabaseImportService:
         # the private `imt-imports` bucket via the service_role key
         # (server-side only). None disables the upload (local/tests).
         self.storage_uploader = storage_uploader
+
+    # Compteurs mémoire du démonstrateur mil (non persistés en base :
+    # honnêtement limités à la durée de vie du processus de démo).
+    _demo_analysis_counts: dict[str, int] = {}
+    _demo_quality_counts: dict[str, int] = {}
 
     def create_scientific_schema(
         self, *, user_id: str, organization_id: str, project_id: str, payload: Any
@@ -583,9 +632,34 @@ class SupabaseImportService:
         scientific_schema_id: str | None = None,
         experiment_id: str | None = None,
         protocol_id: str | None = None,
+        excel_sheet: str | None = None,
     ) -> dict[str, Any]:
         if len(content) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail={"error": "file_too_large"})
+        is_excel = content[:4] == _EXCEL_MAGIC or filename.lower().endswith(".xlsx")
+        if is_excel and not excel_sheet:
+            raise HTTPException(status_code=400, detail={"error": "excel_sheet_required"})
+        pipeline_content = content
+        excel_metadata: dict[str, Any] = {}
+        converted_excel: bytes | None = None
+        if is_excel:
+            try:
+                converted_excel = sheet_to_csv_bytes(content, excel_sheet or "")
+            except ExcelImportError as exc:
+                message = str(exc)
+                code = "excel_sheet_not_found" if "not found" in message else "invalid_excel_file"
+                raise HTTPException(status_code=422, detail={"error": code, "detail": message[:300]}) from exc
+            excel_metadata = {
+                "source_format": "xlsx",
+                "excel_sheet": excel_sheet,
+                "source_file_sha256": hashlib.sha256(content).hexdigest(),
+                "source_filename": filename,
+                "transformations": [
+                    "Feuille Excel convertie en CSV texte (dates ISO, nombres décimaux, vides conservés) puis pipeline CSV existant.",
+                    "Colonne horodatage du spec : fuseau UTC explicite ajouté aux valeurs Excel sans fuseau (Z), aucune autre cellule modifiée.",
+                    "Colonnes de type date du schéma : datetime Excel à minuit ramené à YYYY-MM-DD.",
+                ],
+            }
         if (project_id is None) != (scientific_schema_id is None):
             raise HTTPException(status_code=422, detail={"error": "scientific_link_required"})
         if (experiment_id is None) != (protocol_id is None):
@@ -664,7 +738,16 @@ class SupabaseImportService:
                 "scientific_schema_version": experiment_row.get("scientific_schema_version"),
                 "scientific_schema_sha256": str(experiment_row["scientific_schema_sha256"]).strip() if experiment_row.get("scientific_schema_sha256") else None,
             }
+        if converted_excel is not None:
+            _date_cols: tuple[str, ...] = ()
+            if dataset_schema is not None:
+                _date_cols = tuple(
+                    v.key for v in dataset_schema.variables if v.value_type == "date"
+                )
+            pipeline_content = _normalize_excel_timestamp_csv(converted_excel, spec.timestamp.column, _date_cols)
         request_digest = content
+        if is_excel:
+            request_digest += b"\x00excel\x00" + str(excel_sheet).encode("utf-8")
         if scientific_reference is not None:
             request_digest += b"\x00" + str(project_id).encode() + b"\x00" + str(scientific_schema_id).encode()
         if experiment_reference is not None:
@@ -715,7 +798,7 @@ class SupabaseImportService:
             "report_sha256": None,
             "storage_path": None,
             "spec_json": asdict(spec),
-            "metadata": {},
+            "metadata": dict(excel_metadata),
             "scientific_project_id": scientific_reference["project_id"] if scientific_reference else None,
             "scientific_schema_id": scientific_reference["scientific_schema_id"] if scientific_reference else None,
             "scientific_schema_version": scientific_reference["version"] if scientific_reference else None,
@@ -741,7 +824,7 @@ class SupabaseImportService:
         try:
             with tempfile.TemporaryDirectory(prefix="imt-import-") as tmp:
                 csv_path = Path(tmp) / "source.csv"
-                csv_path.write_bytes(content)
+                csv_path.write_bytes(pipeline_content)
                 result = self.csv_service.import_file(
                     csv_path, spec, owner_id=organization_id, dataset_schema=dataset_schema
                 )
@@ -749,7 +832,7 @@ class SupabaseImportService:
             self.repository.update_import(
                 organization_id,
                 import_id,
-                {"status": "FAILED", "completed_at": _now(), "metadata": {"error": str(exc)[:200]}},
+                {"status": "FAILED", "completed_at": _now(), "metadata": {**excel_metadata, "error": str(exc)[:200]}},
             )
             raise HTTPException(status_code=422, detail={"error": "invalid_import_spec"}) from exc
 
@@ -772,7 +855,7 @@ class SupabaseImportService:
                 "comparison_fail_count": result.comparison_fail_count,
                 "comparison_not_applicable_count": result.comparison_not_applicable_count,
                 "report_sha256": result.report_sha256,
-                "metadata": dict(result.metadata),
+                "metadata": {**excel_metadata, **dict(result.metadata), **({"source_file_sha256": excel_metadata["source_file_sha256"], "excel_sheet": excel_metadata["excel_sheet"], "source_format": "xlsx"} if excel_metadata else {})},
                 "completed_at": now,
             },
         )
@@ -834,6 +917,12 @@ class SupabaseImportService:
         if experiment_reference is not None:
             receipt_hash_payload["experiment"] = experiment_reference
             receipt_hash_payload["protocol"] = protocol_reference
+        if excel_metadata:
+            receipt_hash_payload["excel_source"] = {
+                "source_format": "xlsx",
+                "excel_sheet": excel_metadata["excel_sheet"],
+                "source_file_sha256": excel_metadata["source_file_sha256"],
+            }
         receipt_hash = sha256_v1_hex(receipt_hash_payload)
         head_hash = (
             result.receipt.event_chain[-1]["event_hash"]
@@ -858,6 +947,7 @@ class SupabaseImportService:
                     "rejected_count": result.rejected_count,
                     **({"scientific_schema": scientific_reference} if scientific_reference else {}),
                     **({"experiment": experiment_reference, "protocol": protocol_reference} if experiment_reference else {}),
+                    **({"excel_source": {"source_format": "xlsx", "excel_sheet": excel_metadata["excel_sheet"], "source_file_sha256": excel_metadata["source_file_sha256"], "source_filename": filename}} if excel_metadata else {}),
                 },
                 "report_json": report_json,
                 "receipt_hash": receipt_hash,
@@ -886,6 +976,7 @@ class SupabaseImportService:
             "scientific_schema": scientific_reference,
             "experiment": experiment_reference,
             "protocol": protocol_reference,
+            "excel_source": ({"source_format": "xlsx", "excel_sheet": excel_metadata["excel_sheet"], "source_file_sha256": excel_metadata["source_file_sha256"]} if excel_metadata else None),
             "created_at": now,
         }
         if idempotency_key is not None:
@@ -1103,6 +1194,13 @@ class SupabaseImportService:
             if row.get("experiment_id") is not None:
                 receipt_payload["experiment"] = receipt["receipt_json"].get("experiment")
                 receipt_payload["protocol"] = receipt["receipt_json"].get("protocol")
+            _excel_src = receipt["receipt_json"].get("excel_source")
+            if _excel_src:
+                receipt_payload["excel_source"] = {
+                    "source_format": _excel_src.get("source_format"),
+                    "excel_sheet": _excel_src.get("excel_sheet"),
+                    "source_file_sha256": _excel_src.get("source_file_sha256"),
+                }
             receipt_hash_valid = sha256_v1_hex(receipt_payload) == str(receipt.get("receipt_hash", "")).strip()
         valid = bool(
             receipt is not None
@@ -1134,6 +1232,115 @@ class SupabaseImportService:
                 "not a cryptographic signature or an external anchor."
             ),
         }
+
+    # -- millet demo (données synthétiques fictives) ---------------------------
+    def _demo_records(self, organization_id: str, import_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        row = self._owned_import(organization_id, import_id)
+        records = [
+            {"row_number": r["row_number"], "normalized": r.get("normalized_json") or {}}
+            for r in self.repository.list_records(organization_id, import_id)
+        ]
+        return row, records
+
+    def demo_quality(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        from .millet_demo.quality import quality_report
+
+        _row, records = self._demo_records(organization_id, import_id)
+        key = f"{organization_id}:{import_id}"
+        type(self)._demo_quality_counts[key] = type(self)._demo_quality_counts.get(key, 0) + 1
+        return quality_report(records, import_id=import_id)
+
+    def demo_analysis(self, organization_id: str, import_id: str) -> dict[str, Any]:
+        from .millet_demo.statistics import analyze
+
+        row, records = self._demo_records(organization_id, import_id)
+        key = f"{organization_id}:{import_id}"
+        type(self)._demo_analysis_counts[key] = type(self)._demo_analysis_counts.get(key, 0) + 1
+        source_sha = None
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        if metadata and metadata.get("source_file_sha256"):
+            source_sha = metadata["source_file_sha256"]
+        else:
+            source_sha = row.get("source_sha256_initial")
+        return analyze(records, import_id=import_id, source_sha256=source_sha,
+                       schema_version=row.get("scientific_schema_version"))
+
+    def demo_indicators(self, organization_id: str, project_id: str) -> dict[str, Any]:
+        from .millet_demo.monitoring_demo import demo_indicators
+
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        all_imports = self.repository.list_imports(organization_id)
+        imports = [r for r in all_imports if str(r.get("scientific_project_id")) == str(project_id)]
+        records_by_import: dict[str, list[dict[str, Any]]] = {}
+        anomalies_by_import: dict[str, list[dict[str, Any]]] = {}
+        analyses_executed = 0
+        quality_executed = 0
+        for imp in imports:
+            iid = str(imp["id"])
+            records_by_import[iid] = [
+                {"row_number": r["row_number"], "normalized": r.get("normalized_json") or {}}
+                for r in self.repository.list_records(organization_id, iid)
+            ]
+            anomalies_by_import[iid] = self.repository.list_anomalies(organization_id, iid)
+            analyses_executed += type(self)._demo_analysis_counts.get(f"{organization_id}:{iid}", 0)
+            quality_executed += type(self)._demo_quality_counts.get(f"{organization_id}:{iid}", 0)
+        return demo_indicators(
+            imports=imports, records_by_import=records_by_import,
+            anomalies_by_import=anomalies_by_import,
+            analyses_executed=analyses_executed, quality_checks_executed=quality_executed,
+            project={"id": str(project["id"]), "code": project.get("code"), "name": project.get("name"),
+                     "is_demo": project.get("is_demo", False)},
+        )
+
+    def demo_report_pdf(self, organization_id: str, import_id: str) -> tuple[bytes, dict[str, Any]]:
+        from .millet_demo.report_pdf import build_report_pdf
+
+        row, records = self._demo_records(organization_id, import_id)
+        project = {}
+        if row.get("scientific_project_id"):
+            found = self.repository.get_monitoring_row(organization_id, "projects", str(row["scientific_project_id"]))
+            if found:
+                project = {"id": str(found["id"]), "code": found.get("code"), "name": found.get("name"),
+                           "description": found.get("description")}
+        protocol = None
+        if row.get("protocol_id"):
+            found_p = self.repository.get_protocol(organization_id, str(row["protocol_id"]))
+            if found_p:
+                protocol = {"id": str(found_p["id"]), "code": found_p.get("code"), "version": found_p.get("version"),
+                            "protocol_sha256": found_p.get("protocol_sha256"),
+                            "protocol": found_p.get("protocol_json") if isinstance(found_p.get("protocol_json"), dict) else {}}
+        experiment = None
+        if row.get("experiment_id"):
+            found_e = self.repository.get_experiment(organization_id, str(row["experiment_id"]))
+            if found_e:
+                experiment = {"id": str(found_e["id"]), "code": found_e.get("code"), "title": found_e.get("title"),
+                              "protocol_id": found_e.get("protocol_id"), "protocol_version": found_e.get("protocol_version"),
+                              "status": found_e.get("status")}
+        schema = None
+        if row.get("scientific_schema_id"):
+            found_s = self.repository.get_scientific_schema(organization_id, str(row["scientific_schema_id"]))
+            if found_s:
+                schema = {"id": str(found_s["id"]), "schema_id": found_s.get("schema_id"),
+                          "version": found_s.get("version"), "schema_sha256": found_s.get("schema_sha256")}
+        from .millet_demo.quality import quality_report
+        from .millet_demo.statistics import analyze
+
+        quality = quality_report(records, import_id=import_id)
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        source_sha = metadata.get("source_file_sha256") or row.get("source_sha256_initial")
+        analysis = analyze(records, import_id=import_id, source_sha256=source_sha,
+                           schema_version=row.get("scientific_schema_version"))
+        indicators = None
+        if row.get("scientific_project_id"):
+            try:
+                indicators = self.demo_indicators(organization_id, str(row["scientific_project_id"]))
+            except HTTPException:
+                indicators = None
+        return build_report_pdf(project=project, protocol=protocol, experiment=experiment,
+                                schema=schema, import_row=row, quality=quality,
+                                analysis=analysis, indicators=indicators)
 
 
 def create_supabase_app(
@@ -1316,6 +1523,7 @@ def create_supabase_app(
         scientific_schema_id: str | None = Form(default=None),
         experiment_id: str | None = Form(default=None),
         protocol_id: str | None = Form(default=None),
+        excel_sheet: str | None = Form(default=None),
     ) -> JSONResponse:
         user_id, organization_id = _context(authorization, x_organization_id)
         service.require_write(user_id, organization_id)
@@ -1324,6 +1532,7 @@ def create_supabase_app(
         linked_schema_id: str | None = scientific_schema_id
         linked_experiment_id: str | None = experiment_id
         linked_protocol_id: str | None = protocol_id
+        linked_excel_sheet: str | None = excel_sheet
         if file is not None:
             content = await file.read()
             filename = file.filename or "import.csv"
@@ -1349,6 +1558,7 @@ def create_supabase_app(
             linked_schema_id = body.get("scientific_schema_id")
             linked_experiment_id = body.get("experiment_id")
             linked_protocol_id = body.get("protocol_id")
+            linked_excel_sheet = body.get("excel_sheet") or linked_excel_sheet
             try:
                 spec_obj = spec_from_json(body.get("spec") or {})
             except (KeyError, TypeError, CsvImportError) as exc:
@@ -1366,8 +1576,56 @@ def create_supabase_app(
             scientific_schema_id=linked_schema_id,
             experiment_id=linked_experiment_id,
             protocol_id=linked_protocol_id,
+            excel_sheet=linked_excel_sheet,
         )
         return JSONResponse(result, status_code=201)
+
+    @api.post("/api/v1/imports/inspect")
+    async def inspect_excel(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        # Aperçu en lecture seule : aucun import n'est persisté ici.
+        _context(authorization, x_organization_id)
+        content = await file.read()
+        if len(content) > _MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail={"error": "file_too_large"})
+        if content[:4] != _EXCEL_MAGIC:
+            raise HTTPException(status_code=422, detail={"error": "invalid_excel_file"})
+        try:
+            return inspect_workbook(content)
+        except ExcelImportError as exc:
+            raise HTTPException(status_code=422, detail={"error": "invalid_excel_file", "detail": str(exc)[:300]}) from exc
+
+    @api.get("/api/v1/millet-demo/workbook")
+    async def millet_demo_workbook(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> Response:
+        _context(authorization, x_organization_id)
+        from .millet_demo.generate_dataset import generate_dataset
+
+        dataset = generate_dataset()
+        return Response(
+            dataset["xlsx_bytes"],
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="ISRA-DEMO-MIL-001_donnees.xlsx"'},
+        )
+
+    @api.post("/api/v1/millet-demo/seed")
+    async def millet_demo_seed(
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> JSONResponse:
+        # Amorçage d'une organisation de test explicite uniquement : l'utilisateur
+        # doit déjà être membre (owner/admin/member) de l'organisation résolue.
+        # Aucun contournement d'onboarding ni création arbitraire d'owner.
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        from .millet_demo.seed import seed_millet_demo
+
+        return JSONResponse(seed_millet_demo(service, user_id=user_id, organization_id=organization_id), status_code=201)
 
     @api.get("/api/v1/imports")
     async def list_imports(
@@ -1434,5 +1692,51 @@ def create_supabase_app(
         user_id, organization_id = _context(authorization, x_organization_id)
         service.require_write(user_id, organization_id)
         return service.verify_import(organization_id, import_id)
+
+    @api.get("/api/v1/imports/{import_id}/quality")
+    async def get_demo_quality(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.demo_quality(organization_id, import_id)
+
+    @api.post("/api/v1/imports/{import_id}/analysis")
+    async def run_demo_analysis(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        return service.demo_analysis(organization_id, import_id)
+
+    @api.get("/api/v1/millet-demo/projects/{project_id}/indicators")
+    async def get_demo_indicators(
+        project_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.demo_indicators(organization_id, project_id)
+
+    @api.post("/api/v1/imports/{import_id}/report-pdf")
+    async def get_demo_report_pdf(
+        import_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> Response:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        pdf_bytes, metadata = service.demo_report_pdf(organization_id, import_id)
+        return Response(
+            pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="IMT_mil_{import_id}_rapport.pdf"',
+                "X-Report-SHA256": metadata["report_sha256"],
+            },
+        )
 
     return api

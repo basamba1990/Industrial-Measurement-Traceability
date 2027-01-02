@@ -80,6 +80,7 @@ export interface ImtCreateImportResult {
   scientific_schema?: ImtScientificSchemaReference | null;
   experiment?: ImtExperimentReference | null;
   protocol?: ImtProtocolReference | null;
+  excel_source?: { source_format: string; excel_sheet: string; source_file_sha256: string } | null;
 }
 
 export interface ImtScientificSchemaReference {
@@ -695,6 +696,186 @@ export async function verifyImport(accessToken: string, importId: string): Promi
 }
 
 // ---------------------------------------------------------------------------
+// Démonstrateur scientifique mil — données synthétiques fictives uniquement.
+// Tous les appels passent par le backend ; aucun calcul scientifique n'est
+// effectué dans le navigateur.
+// ---------------------------------------------------------------------------
+
+export interface ExcelSheetPreview {
+  name: string;
+  headers: string[];
+  preview: unknown[][];
+  max_row: number | null;
+  max_column: number | null;
+}
+
+export interface MilletDemoSeed {
+  synthetic_notice: string;
+  classification: string;
+  organization_id: string;
+  project_id: string;
+  project_code: string;
+  protocol_id: string;
+  protocol_code: string;
+  protocol_display_code: string;
+  protocol_version: string;
+  scientific_schema_id: string;
+  schema_id: string;
+  schema_version: string;
+  experiment_id: string;
+  experiment_code: string;
+}
+
+export interface MilletQualityCheck {
+  category: string;
+  code: string;
+  status: string;
+  severity: string;
+  row: number | null;
+  column: string | null;
+  detail: string;
+  recommendation: string;
+}
+
+export interface MilletQualityReport {
+  synthetic_notice: string;
+  classification: string;
+  import_id: string | null;
+  status: string;
+  counts: Record<string, unknown>;
+  thresholds_documented: unknown[];
+  corrections_applied: unknown[];
+  records_removed: number;
+  checks: MilletQualityCheck[];
+}
+
+export interface MilletDescriptive {
+  n: number;
+  mean: number;
+  median: number;
+  sd: number;
+  variance: number;
+  min: number;
+  max: number;
+  q1: number;
+  q3: number;
+  cv_percent: number | null;
+  mean_ci95?: [number, number];
+}
+
+export interface MilletAnalysis {
+  synthetic_notice: string;
+  classification: string;
+  provenance: Record<string, unknown>;
+  descriptive_global: Record<string, MilletDescriptive>;
+  descriptive_by_treatment: Record<string, Record<string, MilletDescriptive>>;
+  growth_series: Record<string, Array<Record<string, unknown>>>;
+  yield_final: { n_plots_with_yield: number; by_treatment: Record<string, MilletDescriptive | null> };
+  anova: Record<string, unknown> | null;
+  pairwise: Record<string, unknown> | null;
+  pairwise_vs_reference?: unknown[];
+  limits: string[];
+}
+
+export interface MilletIndicator {
+  code: string;
+  name: string;
+  definition: string;
+  unit: string | null;
+  method: string;
+  source: string;
+  target: number | null;
+  actual: number | null;
+  gap: number | null;
+  value_origin: string;
+  is_demo: boolean;
+}
+
+export interface MilletDemoIndicators {
+  synthetic_notice: string;
+  classification: string;
+  indicators: MilletIndicator[];
+  activities: Array<Record<string, unknown>>;
+  imports_count: number;
+  limits: string[];
+}
+
+export function buildExcelImportFormData(
+  file: File,
+  spec: string,
+  links: { project_id: string; scientific_schema_id: string; experiment_id: string; protocol_id: string },
+  excelSheet: string,
+): FormData {
+  const form = buildImportFormData(
+    file, spec,
+    { project_id: links.project_id, scientific_schema_id: links.scientific_schema_id },
+    { experiment_id: links.experiment_id, protocol_id: links.protocol_id },
+  );
+  form.append("excel_sheet", excelSheet);
+  return form;
+}
+
+export async function createExcelImport(
+  accessToken: string,
+  file: File,
+  spec: string,
+  links: { project_id: string; scientific_schema_id: string; experiment_id: string; protocol_id: string },
+  excelSheet: string,
+): Promise<ImtCreateImportResult> {
+  return apiFetch<ImtCreateImportResult>("/api/v1/imports", accessToken, {
+    method: "POST",
+    body: buildExcelImportFormData(file, spec, links, excelSheet),
+  });
+}
+
+export async function inspectExcelWorkbook(accessToken: string, file: File): Promise<{ sheets: ExcelSheetPreview[] }> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return apiFetch<{ sheets: ExcelSheetPreview[] }>("/api/v1/imports/inspect", accessToken, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function seedMilletDemo(accessToken: string): Promise<MilletDemoSeed> {
+  return apiFetch<MilletDemoSeed>("/api/v1/millet-demo/seed", accessToken, { method: "POST" });
+}
+
+export async function getMilletQuality(accessToken: string, importId: string): Promise<MilletQualityReport> {
+  return apiFetch<MilletQualityReport>(`/api/v1/imports/${importId}/quality`, accessToken);
+}
+
+export async function runMilletAnalysis(accessToken: string, importId: string): Promise<MilletAnalysis> {
+  return apiFetch<MilletAnalysis>(`/api/v1/imports/${importId}/analysis`, accessToken, { method: "POST" });
+}
+
+export async function getMilletIndicators(accessToken: string, projectId: string): Promise<MilletDemoIndicators> {
+  return apiFetch<MilletDemoIndicators>(`/api/v1/millet-demo/projects/${projectId}/indicators`, accessToken);
+}
+
+/** Téléchargement binaire (classeur démo ou rapport PDF) via le backend authentifié. */
+export async function downloadMilletBinary(
+  accessToken: string,
+  path: string,
+  init?: RequestInit,
+): Promise<{ blob: Blob; sha256: string | null }> {
+  if (!apiConfigured) {
+    throw new ImtApiError(0, "api_not_configured", "URL du backend FastAPI absente (NEXT_PUBLIC_IMT_API_URL).");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${accessToken}`, ...(init?.headers ?? {}) },
+    });
+  } catch {
+    throw new ImtApiError(0, "network_error", "Backend FastAPI injoignable. Vérifiez NEXT_PUBLIC_IMT_API_URL.");
+  }
+  if (!response.ok) throw await parseError(response);
+  return { blob: await response.blob(), sha256: response.headers.get("x-report-sha256") };
+}
+
+// ---------------------------------------------------------------------------
 // Monitoring & Evaluation module (research projects)
 // ---------------------------------------------------------------------------
 
@@ -940,6 +1121,7 @@ export async function searchOrganizations(token: string, query: string): Promise
 }
 export const createMembershipRequest = (token: string, input: MembershipRequestInput) => onboardingPost<OnboardingRecord>("/membership-requests", token, input);
 export const listMyMembershipRequests = (token: string) => onboardingList("/membership-requests/mine", token, "requests");
+export const listPendingMembershipRequests = (token: string, organizationId: string) => onboardingList(`/membership-requests/pending?organization_id=${encodeURIComponent(organizationId)}`, token, "requests");
 export const cancelMembershipRequest = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/cancel`, token);
 export const decideMembershipRequest = (token: string, id: string, input: DecisionInput) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/decision`, token, input);
 export const listMyInvitations = (token: string) => onboardingList("/invitations/mine", token, "invitations");

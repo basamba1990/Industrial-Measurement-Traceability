@@ -1,0 +1,29 @@
+{
+  "project_code": "ISRA-DEMO-MIL-001",
+  "classification": "SYNTHETIC_DEMO_ONLY",
+  "synthetic_notice": "DONNÉES SYNTHÉTIQUES FICTIVES — DÉMONSTRATION TECHNIQUE. AUCUN RÉSULTAT EXPÉRIMENTAL RÉEL DE L'ISRA.",
+  "seed": 20261231,
+  "rows": 80,
+  "plots": 20,
+  "blocks": 5,
+  "treatments": [
+    "T0",
+    "T1",
+    "T2",
+    "T3"
+  ],
+  "csv_sha256": "3df342771caedc9d8819cde5d0748ad60598dc6f92fdaa9a03e519300d1660c5",
+  "xlsx_sha256": "75568ea9939362d1f7b04cf1327a83f7ac3699d65d52f6b0be7aa321d8391b13",
+  "csv_bytes": 13469,
+  "xlsx_bytes": 20144,
+  "sheets": [
+    "METADATA",
+    "EXPERIMENTAL_DATA",
+    "VARIABLE_DICTIONARY",
+    "OBSERVATION_LOG",
+    "PROTOCOL_REFERENCE"
+  ],
+  "data_sheet": "EXPERIMENTAL_DATA",
+  "generated_on": "2027-01-02",
+  "note": "Le générateur n'encode aucune différence moyenne entre traitements. Les empreintes identifient les octets produits ; elles ne valident pas l'exactitude scientifique des mesures."
+}

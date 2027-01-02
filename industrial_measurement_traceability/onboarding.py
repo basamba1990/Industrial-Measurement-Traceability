@@ -59,6 +59,7 @@ class OnboardingService:
             r=self.s.join_requests.get(i)
             if not r: fail(404,"not_found")
             self.authorize(u,r["organization_id"],admin=True)
+            if r["requester_id"]==u: fail(403,"self_approval_forbidden")
             if r["status"]!="pending": fail(409,"request_not_pending")
             if approve: self.s.seed_profile(r["requester_id"],r["organization_id"],"member",True)
             r.update(status="approved" if approve else "rejected",decided_by=u,decided_at=stamp());self.audit(u,r["organization_id"],"membership_request_decided",i,{"decision":r["status"]});return r
@@ -196,6 +197,11 @@ def build_onboarding_router(service, context, verifier=None):
     @r.get("/membership-requests/mine")
     def join_mine(authorization:str|None=Header(default=None)):
         u=auth(authorization);return service.list_membership_requests(requester_user_id=u)
+    @r.get("/membership-requests/pending")
+    def join_pending(organization_id:str="",authorization:str|None=Header(default=None)):
+        u=auth(authorization)
+        if not organization_id: fail(422,"organization_id_required")
+        return service.list_membership_requests(actor_user_id=u,organization_id=organization_id)
     @r.post("/membership-requests/{i}/cancel")
     def join_cancel(i:str,authorization:str|None=Header(default=None)):
         return service.cancel_membership_request(auth(authorization),i)

@@ -11,6 +11,8 @@ on:
       - feat/p0-csv-hardening
       - feat/imt-scientific-schemas-hardening
       - feat/imt-protocols-experiments
+      - feat/imt-millet-scientific-demo
+      - feat/imt-onboarding-user-journey
   pull_request:
     branches:
       - main
@@ -107,6 +109,16 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres-ci-only
         run: python3 scripts/validate_protocols_migration_local.py
+
+      - name: Validate onboarding journey persistence on PostgreSQL 16
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres-ci-only
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input 'psycopg[binary]'
+          python3 scripts/validate_onboarding_migration_local.py
 
   frontend:
     runs-on: ubuntu-latest
