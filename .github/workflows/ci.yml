@@ -116,7 +116,9 @@ jobs:
           PGPORT: "5432"
           PGUSER: postgres
           PGPASSWORD: postgres-ci-only
-        run: python3 scripts/validate_onboarding_migration_local.py
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input 'psycopg[binary]'
+          python3 scripts/validate_onboarding_migration_local.py
 
   frontend:
     runs-on: ubuntu-latest
