@@ -146,6 +146,7 @@ class SupabaseIMTRepository:
             "spec_json", "metadata", "created_at", "completed_at",
             "scientific_project_id", "scientific_schema_id",
             "scientific_schema_version", "scientific_schema_sha256",
+            "experiment_id", "protocol_id",
         ]
         placeholders = ", ".join(["%s"] * len(columns))
         values = []
@@ -553,6 +554,108 @@ class SupabaseIMTRepository:
                 "SELECT * FROM imt.scientific_dataset_schemas "
                 "WHERE organization_id = %s AND project_id = %s "
                 "ORDER BY schema_id, version",
+                (organization_id, project_id),
+            )
+            return self._rows(cur)
+
+    # -- immutable protocols ----------------------------------------------------
+    def create_protocol(self, row: dict[str, Any]) -> dict[str, Any]:
+        stored = copy.deepcopy(row)
+        stored.setdefault("id", str(uuid.uuid4()))
+        stored.setdefault("created_at", _now())
+        stored.setdefault("status", "draft")
+        columns = [
+            "id", "organization_id", "project_id", "code", "version", "title",
+            "description", "contract_version", "protocol_sha256", "protocol_json",
+            "status", "created_by", "created_at",
+        ]
+        values = [
+            json.dumps(stored["protocol_json"]) if key == "protocol_json" else stored.get(key)
+            for key in columns
+        ]
+        placeholders = ", ".join(["%s"] * len(columns))
+        try:
+            with self._cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO imt.protocols ({', '.join(columns)}) "
+                    f"VALUES ({placeholders})",
+                    values,
+                )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) == "23505":
+                raise ValueError("protocol version already exists") from exc
+            raise
+        return stored
+
+    def get_protocol(self, organization_id: str, protocol_row_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.protocols "
+                "WHERE organization_id = %s AND id = %s LIMIT 1",
+                (organization_id, protocol_row_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def list_protocols(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.protocols "
+                "WHERE organization_id = %s AND project_id = %s "
+                "ORDER BY code, version",
+                (organization_id, project_id),
+            )
+            return self._rows(cur)
+
+    # -- experiments --------------------------------------------------------------
+    def create_experiment(self, row: dict[str, Any]) -> dict[str, Any]:
+        stored = copy.deepcopy(row)
+        stored.setdefault("id", str(uuid.uuid4()))
+        stored.setdefault("created_at", _now())
+        stored.setdefault("status", "planned")
+        columns = [
+            "id", "organization_id", "project_id", "protocol_id", "protocol_version",
+            "scientific_schema_id", "scientific_schema_version",
+            "scientific_schema_sha256", "code", "title", "status",
+            "started_on", "ended_on", "created_by", "created_at",
+        ]
+        placeholders = ", ".join(["%s"] * len(columns))
+        values = [stored.get(key) for key in columns]
+        try:
+            with self._cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO imt.experiments ({', '.join(columns)}) "
+                    f"VALUES ({placeholders})",
+                    values,
+                )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) == "23505":
+                raise ValueError("experiment code already exists in project") from exc
+            if getattr(exc, "sqlstate", None) in {"23503", "23514"}:
+                raise ValueError("experiment protocol/schema does not match its project") from exc
+            raise
+        return stored
+
+    def get_experiment(self, organization_id: str, experiment_row_id: str) -> dict[str, Any] | None:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.experiments "
+                "WHERE organization_id = %s AND id = %s LIMIT 1",
+                (organization_id, experiment_row_id),
+            )
+            rows = self._rows(cur)
+            return rows[0] if rows else None
+
+    def list_experiments(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT * FROM imt.experiments "
+                "WHERE organization_id = %s AND project_id = %s "
+                "ORDER BY code, created_at",
                 (organization_id, project_id),
             )
             return self._rows(cur)

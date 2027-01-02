@@ -41,6 +41,8 @@ class MemoryIMTRepository:
         self.monitoring_data_sources: dict[str, dict[str, Any]] = {}
         self.monitoring_quality_issues: dict[str, dict[str, Any]] = {}
         self.scientific_dataset_schemas: dict[str, dict[str, Any]] = {}
+        self.protocols: dict[str, dict[str, Any]] = {}
+        self.experiments: dict[str, dict[str, Any]] = {}
 
     # -- organizations / profiles (provisioned by backend only) ----------
     def create_organization(self, name: str) -> dict[str, Any]:
@@ -331,3 +333,104 @@ class MemoryIMTRepository:
                 and row.get("project_id") == project_id
             ]
             return sorted(rows, key=lambda row: (row.get("schema_id", ""), row.get("version", "")))
+
+    # -- immutable protocols ---------------------------------------------------
+    def create_protocol(self, row: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            project = self.get_monitoring_row(row["organization_id"], "projects", row["project_id"])
+            if project is None:
+                raise KeyError("research project not found in organization")
+            for existing in self.protocols.values():
+                if all(existing.get(key) == row.get(key) for key in (
+                    "organization_id", "project_id", "code", "version"
+                )):
+                    raise ValueError("protocol version already exists")
+            stored = copy.deepcopy(row)
+            stored.setdefault("id", str(uuid.uuid4()))
+            stored.setdefault("created_at", _now())
+            stored.setdefault("status", "draft")
+            self.protocols[stored["id"]] = stored
+            return copy.deepcopy(stored)
+
+    def get_protocol(self, organization_id: str, protocol_row_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self.protocols.get(protocol_row_id)
+            if row is None or row.get("organization_id") != organization_id:
+                return None
+            return copy.deepcopy(row)
+
+    def list_protocols(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                copy.deepcopy(row)
+                for row in self.protocols.values()
+                if row.get("organization_id") == organization_id
+                and row.get("project_id") == project_id
+            ]
+            return sorted(rows, key=lambda row: (row.get("code", ""), row.get("version", "")))
+
+    # -- experiments ------------------------------------------------------------
+    def create_experiment(self, row: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            project = self.get_monitoring_row(row["organization_id"], "projects", row["project_id"])
+            if project is None:
+                raise KeyError("research project not found in organization")
+            protocol = self.protocols.get(row["protocol_id"])
+            if (
+                protocol is None
+                or protocol.get("organization_id") != row["organization_id"]
+                or str(protocol.get("project_id")) != str(row["project_id"])
+                or str(protocol.get("version")) != str(row["protocol_version"])
+            ):
+                raise ValueError("experiment protocol does not match its project/version")
+            schema_fields = (
+                row.get("scientific_schema_id"),
+                row.get("scientific_schema_version"),
+                row.get("scientific_schema_sha256"),
+            )
+            if any(field is None for field in schema_fields) and any(
+                field is not None for field in schema_fields
+            ):
+                raise ValueError("experiment scientific link must be complete or absent")
+            if schema_fields[0] is not None:
+                schema = self.scientific_dataset_schemas.get(schema_fields[0])
+                if (
+                    schema is None
+                    or schema.get("organization_id") != row["organization_id"]
+                    or str(schema.get("project_id")) != str(row["project_id"])
+                    or str(schema.get("version")) != str(schema_fields[1])
+                    or str(schema.get("schema_sha256", "")).strip() != str(schema_fields[2]).strip()
+                ):
+                    raise ValueError("experiment scientific schema does not match its project/version")
+            for existing in self.experiments.values():
+                if all(existing.get(key) == row.get(key) for key in (
+                    "organization_id", "project_id", "code"
+                )):
+                    raise ValueError("experiment code already exists in project")
+            stored = copy.deepcopy(row)
+            stored.setdefault("id", str(uuid.uuid4()))
+            stored.setdefault("created_at", _now())
+            stored.setdefault("status", "planned")
+            self.experiments[stored["id"]] = stored
+            return copy.deepcopy(stored)
+
+    def get_experiment(self, organization_id: str, experiment_row_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self.experiments.get(experiment_row_id)
+            if row is None or row.get("organization_id") != organization_id:
+                return None
+            return copy.deepcopy(row)
+
+    def list_experiments(
+        self, organization_id: str, project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                copy.deepcopy(row)
+                for row in self.experiments.values()
+                if row.get("organization_id") == organization_id
+                and row.get("project_id") == project_id
+            ]
+            return sorted(rows, key=lambda row: (row.get("code", ""), row.get("created_at", "")))

@@ -173,9 +173,89 @@ describe("client API IMT", () => {
 
     await expect(api.signUpWithPassword({
       fullName: "Personne Test",
-      email: "personne@example.test",
+      email: "Personne@Example.Test",
       password: "mot-de-passe-test",
       requestedOrganizationName: "Organisation demandée",
     })).resolves.toMatchObject({ hasSession: true, requiresEmailConfirmation: false, userId: "user-test" });
+  });
+
+  it("envoie experiment_id et protocol_id dans le multipart d’import lié", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(
+        JSON.stringify({ import_id: "import-test", trace_id: "trace-test", status: "COMPLETED" }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+    const file = new File(["date,yield_kg_ha\n2026-01-01T00:00:00Z,1.4"], "mil.csv", { type: "text/csv" });
+
+    await api.createImport(
+      "test-access-token", file, "{}",
+      { project_id: "project-test", scientific_schema_id: "schema-test" },
+      { experiment_id: "experiment-test", protocol_id: "protocol-test" },
+    );
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    const form = init?.body as FormData;
+    expect(form.get("project_id")).toBe("project-test");
+    expect(form.get("scientific_schema_id")).toBe("schema-test");
+    expect(form.get("experiment_id")).toBe("experiment-test");
+    expect(form.get("protocol_id")).toBe("protocol-test");
+  });
+
+  it("liste et crée protocoles et expérimentations via le backend", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      const [url, init] = args;
+      calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+      const target = String(url);
+      const payload = target.includes("/protocols") && init?.method === "POST"
+        ? { protocol_id: "protocol-test", code: "mil.field-trial", version: "1.0.0" }
+        : target.includes("/experiments") && init?.method === "POST"
+          ? { experiment_id: "experiment-test", code: "exp-2026-01", protocol_version: "1.0.0" }
+          : target.includes("/protocols")
+            ? { protocols: [{ protocol_id: "protocol-test", code: "mil.field-trial", version: "1.0.0" }] }
+            : { experiments: [{ experiment_id: "experiment-test", code: "exp-2026-01" }] };
+      return new Response(JSON.stringify(payload), {
+        status: target.includes("POST") ? 201 : 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.listProtocols("test-access-token", "project-test"))
+      .resolves.toMatchObject([{ protocol_id: "protocol-test", version: "1.0.0" }]);
+    await expect(api.createProtocol("test-access-token", "project-test", {
+      code: "mil.field-trial", version: "1.0.0", title: "Protocole", protocol: { steps: [] },
+    })).resolves.toMatchObject({ protocol_id: "protocol-test" });
+    await expect(api.listExperiments("test-access-token", "project-test"))
+      .resolves.toMatchObject([{ experiment_id: "experiment-test" }]);
+    await expect(api.createExperiment("test-access-token", {
+      project_id: "project-test", protocol_id: "protocol-test", code: "exp-2026-01", title: "Essai",
+    })).resolves.toMatchObject({ experiment_id: "experiment-test" });
+    expect(calls).toEqual([
+      "GET https://api.example.test/api/v1/protocols?project_id=project-test",
+      "POST https://api.example.test/api/v1/protocols",
+      "GET https://api.example.test/api/v1/experiments?project_id=project-test",
+      "POST https://api.example.test/api/v1/experiments",
+    ]);
+  });
+
+  it("traduit les erreurs de cohérence protocole/expérimentation sans corps brut", async () => {
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      void args;
+      return new Response(
+        JSON.stringify({ detail: { error: "experiment_protocol_mismatch", internal: "secret-detail" } }),
+        { status: 422, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await loadApiClient();
+
+    await expect(api.createExperiment("test-access-token", {
+      project_id: "project-test", protocol_id: "protocol-test", code: "exp", title: "Essai",
+    })).rejects.toMatchObject({ status: 422, code: "experiment_protocol_mismatch" });
   });
 });

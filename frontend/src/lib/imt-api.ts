@@ -26,6 +26,8 @@ export interface ImtImportSummary {
   scientific_schema_id?: string | null;
   scientific_schema_version?: string | null;
   scientific_schema_sha256?: string | null;
+  experiment_id?: string | null;
+  protocol_id?: string | null;
   created_at: string;
   completed_at: string | null;
 }
@@ -62,6 +64,8 @@ export interface ImtVerifyResult {
   receipt_verifiable: boolean;
   receipt_hash_valid?: boolean;
   schema_reference_valid?: boolean;
+  protocol_reference_valid?: boolean;
+  experiment_reference_valid?: boolean;
   event_count: number;
 }
 
@@ -74,6 +78,8 @@ export interface ImtCreateImportResult {
   accepted_count?: number | null;
   rejected_count?: number | null;
   scientific_schema?: ImtScientificSchemaReference | null;
+  experiment?: ImtExperimentReference | null;
+  protocol?: ImtProtocolReference | null;
 }
 
 export interface ImtScientificSchemaReference {
@@ -83,6 +89,78 @@ export interface ImtScientificSchemaReference {
   version: string;
   schema_sha256: string;
   contract_version: string;
+}
+
+export interface ImtProtocolReference {
+  protocol_id: string;
+  code: string;
+  version: string;
+  protocol_sha256: string;
+  contract_version: string;
+}
+
+export interface ImtExperimentReference {
+  experiment_id: string;
+  code: string;
+  project_id: string;
+  protocol_id: string;
+  protocol_version: string;
+  scientific_schema_id: string | null;
+  scientific_schema_version: string | null;
+  scientific_schema_sha256: string | null;
+}
+
+export interface ImtProtocol {
+  protocol_id: string;
+  organization_id: string;
+  project_id: string;
+  code: string;
+  version: string;
+  title: string;
+  description: string | null;
+  contract_version: string;
+  protocol_sha256: string;
+  status: string;
+  protocol: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ImtExperiment {
+  experiment_id: string;
+  organization_id: string;
+  project_id: string;
+  protocol_id: string;
+  protocol_version: string;
+  scientific_schema_id: string | null;
+  scientific_schema_version: string | null;
+  scientific_schema_sha256: string | null;
+  code: string;
+  title: string;
+  status: string;
+  started_on: string | null;
+  ended_on: string | null;
+  created_at: string;
+}
+
+export interface ImtProtocolPayload {
+  code: string;
+  version: string;
+  title: string;
+  description?: string | null;
+  status?: string;
+  contract_version?: string;
+  protocol: Record<string, unknown>;
+}
+
+export interface ImtExperimentPayload {
+  project_id: string;
+  protocol_id: string;
+  code: string;
+  title: string;
+  status?: string;
+  started_on?: string | null;
+  ended_on?: string | null;
+  scientific_schema_id?: string | null;
 }
 
 export interface ImtScientificSchema {
@@ -288,6 +366,15 @@ async function parseError(response: Response, context: ErrorContext = "api"): Pr
     invalid_scientific_schema: "Le schéma ne respecte pas le contrat scientifique versionné.",
     scientific_schema_mapping_invalid: "Le mapping CSV ne correspond pas aux champs, types ou unités du schéma.",
     scientific_link_required: "Sélectionnez ensemble un projet et un schéma versionné, ou aucun des deux.",
+    protocol_not_found: "Protocole introuvable ou non accessible pour votre organisation.",
+    experiment_not_found: "Expérimentation introuvable ou non accessible pour votre organisation.",
+    protocol_version_exists: "Cette version de protocole existe déjà. Créez une nouvelle version sémantique.",
+    experiment_code_exists: "Ce code d’expérimentation existe déjà dans le projet.",
+    invalid_protocol: "Le protocole ne respecte pas le contrat imt-protocol.v1 (code, version X.Y.Z, titre, contenu borné).",
+    invalid_experiment: "L’expérimentation est invalide : vérifiez projet, code, titre, statut et dates.",
+    experiment_protocol_mismatch: "Le protocole sélectionné ne correspond pas au projet ou à la version attendue.",
+    experiment_schema_mismatch: "Le schéma sélectionné ne correspond pas au projet ou à l’expérimentation.",
+    experiment_link_required: "Sélectionnez ensemble une expérimentation et son protocole, ou aucun des deux.",
     import_not_found: "Import introuvable ou non accessible pour votre organisation.",
     report_not_found: "Rapport non disponible pour cet import.",
     receipt_not_found: "Reçu de traçabilité non disponible pour cet import.",
@@ -485,6 +572,7 @@ export function buildImportFormData(
   file: File,
   spec: string,
   schemaLink?: { project_id: string; scientific_schema_id: string },
+  experimentLink?: { experiment_id: string; protocol_id: string },
 ): FormData {
   const form = new FormData();
   form.append("file", file, file.name);
@@ -492,6 +580,10 @@ export function buildImportFormData(
   if (schemaLink) {
     form.append("project_id", schemaLink.project_id);
     form.append("scientific_schema_id", schemaLink.scientific_schema_id);
+  }
+  if (experimentLink) {
+    form.append("experiment_id", experimentLink.experiment_id);
+    form.append("protocol_id", experimentLink.protocol_id);
   }
   return form;
 }
@@ -501,10 +593,11 @@ export async function createImport(
   file: File,
   spec: string,
   schemaLink?: { project_id: string; scientific_schema_id: string },
+  experimentLink?: { experiment_id: string; protocol_id: string },
 ): Promise<ImtCreateImportResult> {
   return apiFetch<ImtCreateImportResult>("/api/v1/imports", accessToken, {
     method: "POST",
-    body: buildImportFormData(file, spec, schemaLink),
+    body: buildImportFormData(file, spec, schemaLink, experimentLink),
   });
 }
 
@@ -525,6 +618,53 @@ export async function createScientificSchema(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ project_id: projectId, schema }),
+  });
+}
+
+export async function listProtocols(accessToken: string, projectId: string): Promise<ImtProtocol[]> {
+  const query = new URLSearchParams({ project_id: projectId });
+  const data = await apiFetch<{ protocols: ImtProtocol[] }>(
+    `/api/v1/protocols?${query.toString()}`, accessToken,
+  );
+  return data.protocols ?? [];
+}
+
+export async function getProtocol(accessToken: string, protocolId: string): Promise<ImtProtocol> {
+  return apiFetch<ImtProtocol>(`/api/v1/protocols/${encodeURIComponent(protocolId)}`, accessToken);
+}
+
+export async function createProtocol(
+  accessToken: string,
+  projectId: string,
+  payload: ImtProtocolPayload,
+): Promise<ImtProtocol> {
+  return apiFetch<ImtProtocol>("/api/v1/protocols", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project_id: projectId, ...payload }),
+  });
+}
+
+export async function listExperiments(accessToken: string, projectId: string): Promise<ImtExperiment[]> {
+  const query = new URLSearchParams({ project_id: projectId });
+  const data = await apiFetch<{ experiments: ImtExperiment[] }>(
+    `/api/v1/experiments?${query.toString()}`, accessToken,
+  );
+  return data.experiments ?? [];
+}
+
+export async function getExperiment(accessToken: string, experimentId: string): Promise<ImtExperiment> {
+  return apiFetch<ImtExperiment>(`/api/v1/experiments/${encodeURIComponent(experimentId)}`, accessToken);
+}
+
+export async function createExperiment(
+  accessToken: string,
+  payload: ImtExperimentPayload,
+): Promise<ImtExperiment> {
+  return apiFetch<ImtExperiment>("/api/v1/experiments", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
 }
 
