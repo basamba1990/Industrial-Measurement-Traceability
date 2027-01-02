@@ -59,7 +59,8 @@ class B4SQLiteReadinessTests(unittest.TestCase):
         qhp = SyntheticQHP()
         store = SQLiteStore(str(self.db_path))
         service = IMTService(qhp, store, "test-secret-not-production")
-        results = [service.submit(synthetic_measurement(i), f"synthetic-key-{i}") for i in range(1, 4)]
+        payloads = [synthetic_measurement(i) for i in range(1, 4)]
+        results = [service.submit(payload, f"synthetic-key-{i}") for i, payload in enumerate(payloads, start=1)]
         self.assertEqual(qhp.calls, 3)
         for result in results:
             self.assertEqual(store.verify_receipt(result["receipt_id"])["status"], "VERIFIED_SOFTWARE_TRACE")
@@ -85,7 +86,7 @@ class B4SQLiteReadinessTests(unittest.TestCase):
             self.assertEqual(checked["status"], "VERIFIED_SOFTWARE_TRACE")
             self.assertEqual(checked["receipt_sha256"], reopened.receipt_row(result["receipt_id"])["receipt_hash"])
         replay = IMTService(qhp, reopened, "test-secret-not-production").submit(
-            synthetic_measurement(1), "synthetic-key-1")
+            payloads[0], "synthetic-key-1")
         self.assertEqual(replay, results[0])
         self.assertEqual(qhp.calls, 3, "completed idempotency replay must not call QHP again")
 
