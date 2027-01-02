@@ -11,6 +11,7 @@ on:
       - feat/p0-csv-hardening
       - feat/imt-scientific-schemas-hardening
       - feat/imt-protocols-experiments
+      - feat/imt-millet-scientific-demo
   pull_request:
     branches:
       - main

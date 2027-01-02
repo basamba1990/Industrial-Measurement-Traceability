@@ -13,9 +13,10 @@ dependencies = ["fastapi>=0.104.0,<1", "python-multipart>=0.0.9"]
 imt-csv-import = "industrial_measurement_traceability.csv_ingestion.cli:main"
 
 [project.optional-dependencies]
-test = ["httpx2>=2,<3"]
+test = ["httpx2>=2,<3", "openpyxl>=3.1,<4", "scipy>=1.11", "reportlab>=4,<6"]
 supabase = ["psycopg[binary]>=3.2"]
 deploy = ["uvicorn[standard]>=0.30,<1"]
+demo = ["openpyxl>=3.1,<4", "scipy>=1.11", "reportlab>=4,<6"]
 
 [tool.setuptools.packages.find]
 include = ["industrial_measurement_traceability*"]
