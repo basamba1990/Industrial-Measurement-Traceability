@@ -1121,6 +1121,7 @@ export async function searchOrganizations(token: string, query: string): Promise
 }
 export const createMembershipRequest = (token: string, input: MembershipRequestInput) => onboardingPost<OnboardingRecord>("/membership-requests", token, input);
 export const listMyMembershipRequests = (token: string) => onboardingList("/membership-requests/mine", token, "requests");
+export const listPendingMembershipRequests = (token: string, organizationId: string) => onboardingList(`/membership-requests/pending?organization_id=${encodeURIComponent(organizationId)}`, token, "requests");
 export const cancelMembershipRequest = (token: string, id: string) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/cancel`, token);
 export const decideMembershipRequest = (token: string, id: string, input: DecisionInput) => onboardingPost<OnboardingRecord>(`/membership-requests/${encodeURIComponent(id)}/decision`, token, input);
 export const listMyInvitations = (token: string) => onboardingList("/invitations/mine", token, "invitations");

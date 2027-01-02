@@ -89,4 +89,60 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual(response.json()["relationship"],"Équipe de recherche en expérimentation")
 
+    def test_self_approval_and_self_rejection_are_forbidden(self):
+        # An admin who is also the requester must not decide their own request.
+        self.db.seed_profile("admin-requester","org-1","admin")
+        req=self.s.request_join("admin-requester","org-1") if False else None
+        # request_join rejects active members; simulate the request directly.
+        import uuid as _uuid
+        from industrial_measurement_traceability.onboarding import stamp as _stamp
+        req={"id":str(_uuid.uuid4()),"organization_id":"org-1","requester_id":"admin-requester","relationship":"","status":"pending","created_at":_stamp()}
+        self.db.join_requests[req["id"]]=req
+        for approve in (True,False):
+            with self.assertRaises(HTTPException) as caught:
+                self.s.decide_join("admin-requester",req["id"],approve)
+            self.assertEqual(caught.exception.status_code,403)
+            self.assertEqual(caught.exception.detail["error"],"self_approval_forbidden")
+        self.assertEqual(self.db.join_requests[req["id"]]["status"],"pending")
+        # Another admin can still decide.
+        result=self.s.decide_join("admin",req["id"],True)
+        self.assertEqual(result["status"],"approved")
+
+    def test_pending_membership_list_is_admin_scoped_and_org_isolated(self):
+        self.db.organizations["org-2"]={"id":"org-2","name":"Other"}
+        self.db.seed_profile("admin2","org-2","admin")
+        self.s.request_join("outsider","org-1")
+        self.s.request_join("outsider2","org-2")
+        pending=self.s.list_membership_requests(actor_user_id="admin",organization_id="org-1")
+        self.assertEqual([r["requester_id"] for r in pending],["outsider"])
+        # Viewer/member of org-1 cannot list pending requests.
+        with self.assertRaises(HTTPException) as caught:
+            self.s.list_membership_requests(actor_user_id="member",organization_id="org-1")
+        self.assertEqual(caught.exception.status_code,403)
+        # Admin of org-2 cannot see org-1 requests.
+        with self.assertRaises(HTTPException):
+            self.s.list_membership_requests(actor_user_id="admin2",organization_id="org-1")
+        # Non-member outsider cannot list either.
+        with self.assertRaises(HTTPException):
+            self.s.list_membership_requests(actor_user_id="outsider",organization_id="org-1")
+
+    def test_http_pending_endpoint_requires_org_and_admin(self):
+        self.s.request_join("outsider","org-1")
+        verifier=StaticTokenVerifier({"token-admin":"admin","token-member":"member","token-outsider":"outsider"})
+        app=FastAPI();app.include_router(build_onboarding_router(self.s,None,verifier));client=TestClient(app)
+        ok=client.get("/api/v1/onboarding/membership-requests/pending?organization_id=org-1",headers={"Authorization":"Bearer token-admin"})
+        self.assertEqual(ok.status_code,200,ok.text)
+        self.assertEqual([r["requester_id"] for r in ok.json()],["outsider"])
+        denied=client.get("/api/v1/onboarding/membership-requests/pending?organization_id=org-1",headers={"Authorization":"Bearer token-member"})
+        self.assertEqual(denied.status_code,403)
+        missing=client.get("/api/v1/onboarding/membership-requests/pending",headers={"Authorization":"Bearer token-admin"})
+        self.assertEqual(missing.status_code,422)
+
+    def test_viewer_cannot_decide_membership_request(self):
+        self.db.seed_profile("viewer1","org-1","viewer")
+        req=self.s.request_join("outsider","org-1")
+        with self.assertRaises(HTTPException) as caught:
+            self.s.decide_join("viewer1",req["id"],True)
+        self.assertEqual(caught.exception.status_code,403)
+
 if __name__=="__main__": unittest.main()
