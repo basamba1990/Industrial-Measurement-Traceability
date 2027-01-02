@@ -10,6 +10,7 @@ on:
       - feat/b5-architecture
       - feat/p0-csv-hardening
       - feat/imt-scientific-schemas-hardening
+      - feat/imt-protocols-experiments
   pull_request:
     branches:
       - main
@@ -98,6 +99,14 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres-ci-only
         run: python3 scripts/validate_scientific_schema_migration_local.py
+
+      - name: Validate protocol/experiment migrations on PostgreSQL 16
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres-ci-only
+        run: python3 scripts/validate_protocols_migration_local.py
 
   frontend:
     runs-on: ubuntu-latest

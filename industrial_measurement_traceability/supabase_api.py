@@ -317,6 +317,217 @@ class SupabaseImportService:
             for row in self.repository.list_scientific_schemas(organization_id, project_id)
         ]
 
+    # -- protocols / experiments -------------------------------------------------
+    _PROTOCOL_CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$")
+    _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+    _PROTOCOL_STATUSES = {"draft", "active", "suspended", "completed", "closed"}
+    _EXPERIMENT_STATUSES = {"planned", "running", "completed", "suspended", "cancelled"}
+
+    @staticmethod
+    def _iso(value: Any) -> Any:
+        if hasattr(value, "isoformat"):
+            return value.isoformat().replace("+00:00", "Z")
+        return value
+
+    @staticmethod
+    def _protocol_response(row: dict[str, Any]) -> dict[str, Any]:
+        protocol_json = row.get("protocol_json")
+        if isinstance(protocol_json, str):
+            protocol_json = json.loads(protocol_json)
+        return {
+            "protocol_id": str(row["id"]),
+            "organization_id": str(row["organization_id"]),
+            "project_id": str(row["project_id"]),
+            "code": row["code"],
+            "version": row["version"],
+            "title": row["title"],
+            "description": row.get("description"),
+            "contract_version": row["contract_version"],
+            "protocol_sha256": str(row["protocol_sha256"]).strip(),
+            "status": row.get("status", "draft"),
+            "protocol": protocol_json,
+            "created_at": SupabaseImportService._iso(row.get("created_at")),
+        }
+
+    @staticmethod
+    def _experiment_response(row: dict[str, Any]) -> dict[str, Any]:
+        sha = row.get("scientific_schema_sha256")
+        return {
+            "experiment_id": str(row["id"]),
+            "organization_id": str(row["organization_id"]),
+            "project_id": str(row["project_id"]),
+            "protocol_id": str(row["protocol_id"]),
+            "protocol_version": row["protocol_version"],
+            "scientific_schema_id": str(row["scientific_schema_id"]) if row.get("scientific_schema_id") else None,
+            "scientific_schema_version": row.get("scientific_schema_version"),
+            "scientific_schema_sha256": str(sha).strip() if sha else None,
+            "code": row["code"],
+            "title": row["title"],
+            "status": row.get("status", "planned"),
+            "started_on": SupabaseImportService._iso(row.get("started_on")),
+            "ended_on": SupabaseImportService._iso(row.get("ended_on")),
+            "created_at": SupabaseImportService._iso(row.get("created_at")),
+        }
+
+    def create_protocol(self, *, user_id: str, organization_id: str, project_id: str, payload: Any) -> dict[str, Any]:
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        def _invalid() -> HTTPException:
+            return HTTPException(status_code=422, detail={"error": "invalid_protocol"})
+        if not isinstance(payload, dict):
+            raise _invalid()
+        code = payload.get("code")
+        version = payload.get("version")
+        title = payload.get("title")
+        description = payload.get("description")
+        protocol_json = payload.get("protocol")
+        status = payload.get("status", "draft")
+        contract_version = payload.get("contract_version", "imt-protocol.v1")
+        if not isinstance(code, str) or not self._PROTOCOL_CODE_RE.fullmatch(code):
+            raise _invalid()
+        if not isinstance(version, str) or not self._VERSION_RE.fullmatch(version):
+            raise _invalid()
+        if not isinstance(title, str) or not (1 <= len(title.strip()) <= 200):
+            raise _invalid()
+        if description is not None and (not isinstance(description, str) or len(description) > 2000):
+            raise _invalid()
+        if contract_version != "imt-protocol.v1":
+            raise _invalid()
+        if status not in self._PROTOCOL_STATUSES:
+            raise _invalid()
+        if not isinstance(protocol_json, dict):
+            raise _invalid()
+        if len(json.dumps(protocol_json, ensure_ascii=False, sort_keys=True).encode("utf-8")) > 1_000_000:
+            raise _invalid()
+        row = {
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "code": code,
+            "version": version,
+            "title": title,
+            "description": description,
+            "contract_version": contract_version,
+            "protocol_sha256": sha256_v1_hex(protocol_json),
+            "protocol_json": protocol_json,
+            "status": status,
+            "created_by": user_id,
+            "created_at": _now(),
+        }
+        try:
+            stored = self.repository.create_protocol(row)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail={"error": "protocol_version_exists"}) from exc
+        return self._protocol_response(stored)
+
+    def get_protocol(self, organization_id: str, protocol_id: str) -> dict[str, Any]:
+        row = self.repository.get_protocol(organization_id, protocol_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error": "protocol_not_found"})
+        return self._protocol_response(row)
+
+    def list_protocols(self, organization_id: str, project_id: str) -> list[dict[str, Any]]:
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        return [self._protocol_response(row) for row in self.repository.list_protocols(organization_id, project_id)]
+
+    def create_experiment(self, *, user_id: str, organization_id: str, payload: Any) -> dict[str, Any]:
+        def _invalid(code: str = "invalid_experiment") -> HTTPException:
+            return HTTPException(status_code=422, detail={"error": code})
+        if not isinstance(payload, dict):
+            raise _invalid()
+        project_id = payload.get("project_id")
+        protocol_id = payload.get("protocol_id")
+        code = payload.get("code")
+        title = payload.get("title")
+        if not all(isinstance(v, str) and v for v in (project_id, protocol_id)):
+            raise _invalid()
+        if not isinstance(code, str) or not (1 <= len(code.strip()) <= 64):
+            raise _invalid()
+        if not isinstance(title, str) or not (1 <= len(title.strip()) <= 200):
+            raise _invalid()
+        status = payload.get("status", "planned")
+        if status not in self._EXPERIMENT_STATUSES:
+            raise _invalid()
+        started_on = payload.get("started_on")
+        ended_on = payload.get("ended_on")
+        for value in (started_on, ended_on):
+            if value is not None:
+                if not isinstance(value, str):
+                    raise _invalid()
+                try:
+                    datetime.strptime(value, "%Y-%m-%d")
+                except ValueError as exc:
+                    raise _invalid() from exc
+        if started_on and ended_on and ended_on < started_on:
+            raise _invalid()
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        protocol_row = self.repository.get_protocol(organization_id, protocol_id)
+        if protocol_row is None:
+            raise HTTPException(status_code=404, detail={"error": "protocol_not_found"})
+        if str(protocol_row.get("project_id")) != str(project_id):
+            raise _invalid("experiment_protocol_mismatch")
+        protocol_version = str(protocol_row["version"])
+        if payload.get("protocol_version") is not None and str(payload["protocol_version"]) != protocol_version:
+            raise _invalid("experiment_protocol_mismatch")
+        schema_id = payload.get("scientific_schema_id")
+        schema_row = None
+        schema_version = None
+        schema_sha = None
+        if schema_id is not None:
+            if not isinstance(schema_id, str) or not schema_id:
+                raise _invalid()
+            schema_row = self.repository.get_scientific_schema(organization_id, schema_id)
+            if schema_row is None:
+                raise HTTPException(status_code=404, detail={"error": "scientific_schema_not_found"})
+            if str(schema_row.get("project_id")) != str(project_id):
+                raise _invalid("experiment_schema_mismatch")
+            schema_version = str(schema_row["version"])
+            schema_sha = str(schema_row["schema_sha256"]).strip()
+            if payload.get("scientific_schema_version") is not None and str(payload["scientific_schema_version"]) != schema_version:
+                raise _invalid("experiment_schema_mismatch")
+            if payload.get("scientific_schema_sha256") is not None and str(payload["scientific_schema_sha256"]).strip() != schema_sha:
+                raise _invalid("experiment_schema_mismatch")
+        row = {
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "protocol_id": protocol_id,
+            "protocol_version": protocol_version,
+            "scientific_schema_id": str(schema_row["id"]) if schema_row else None,
+            "scientific_schema_version": schema_version,
+            "scientific_schema_sha256": schema_sha,
+            "code": code,
+            "title": title,
+            "status": status,
+            "started_on": started_on,
+            "ended_on": ended_on,
+            "created_by": user_id,
+            "created_at": _now(),
+        }
+        try:
+            stored = self.repository.create_experiment(row)
+        except ValueError as exc:
+            message = str(exc)
+            if "already exists" in message:
+                raise HTTPException(status_code=409, detail={"error": "experiment_code_exists"}) from exc
+            raise _invalid("experiment_protocol_mismatch") from exc
+        return self._experiment_response(stored)
+
+    def get_experiment(self, organization_id: str, experiment_id: str) -> dict[str, Any]:
+        row = self.repository.get_experiment(organization_id, experiment_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error": "experiment_not_found"})
+        return self._experiment_response(row)
+
+    def list_experiments(self, organization_id: str, project_id: str) -> list[dict[str, Any]]:
+        project = self.repository.get_monitoring_row(organization_id, "projects", project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail={"error": "monitoring_project_not_found"})
+        return [self._experiment_response(row) for row in self.repository.list_experiments(organization_id, project_id)]
+
     # -- authentication / authorization ------------------------------------
     def authenticate(self, authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
@@ -370,11 +581,15 @@ class SupabaseImportService:
         idempotency_key: str | None,
         project_id: str | None = None,
         scientific_schema_id: str | None = None,
+        experiment_id: str | None = None,
+        protocol_id: str | None = None,
     ) -> dict[str, Any]:
         if len(content) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail={"error": "file_too_large"})
         if (project_id is None) != (scientific_schema_id is None):
             raise HTTPException(status_code=422, detail={"error": "scientific_link_required"})
+        if (experiment_id is None) != (protocol_id is None):
+            raise HTTPException(status_code=422, detail={"error": "experiment_link_required"})
         schema_row = None
         dataset_schema = None
         scientific_reference = None
@@ -410,9 +625,55 @@ class SupabaseImportService:
                 "schema_sha256": str(schema_row["schema_sha256"]).strip(),
                 "contract_version": dataset_schema.contract_version,
             }
+        experiment_reference = None
+        protocol_reference = None
+        if experiment_id is not None and protocol_id is not None:
+            if project_id is None or scientific_schema_id is None:
+                raise HTTPException(status_code=422, detail={"error": "scientific_link_required"})
+            experiment_row = self.repository.get_experiment(organization_id, experiment_id)
+            if experiment_row is None:
+                raise HTTPException(status_code=404, detail={"error": "experiment_not_found"})
+            if str(experiment_row.get("protocol_id")) != str(protocol_id):
+                raise HTTPException(status_code=422, detail={"error": "experiment_protocol_mismatch"})
+            if str(experiment_row.get("project_id")) != str(project_id):
+                raise HTTPException(status_code=422, detail={"error": "experiment_protocol_mismatch"})
+            protocol_row = self.repository.get_protocol(organization_id, protocol_id)
+            if protocol_row is None or str(protocol_row.get("project_id")) != str(project_id):
+                raise HTTPException(status_code=404, detail={"error": "protocol_not_found"})
+            if experiment_row.get("scientific_schema_id") is not None:
+                if (
+                    str(experiment_row.get("scientific_schema_id")) != str(scientific_schema_id)
+                    or str(experiment_row.get("scientific_schema_version")) != str(scientific_reference["version"])
+                    or str(experiment_row.get("scientific_schema_sha256", "")).strip() != scientific_reference["schema_sha256"]
+                ):
+                    raise HTTPException(status_code=422, detail={"error": "experiment_schema_mismatch"})
+            protocol_reference = {
+                "protocol_id": str(protocol_row["id"]),
+                "code": protocol_row["code"],
+                "version": str(protocol_row["version"]),
+                "protocol_sha256": str(protocol_row["protocol_sha256"]).strip(),
+                "contract_version": protocol_row["contract_version"],
+            }
+            experiment_reference = {
+                "experiment_id": str(experiment_row["id"]),
+                "code": experiment_row["code"],
+                "project_id": str(experiment_row["project_id"]),
+                "protocol_id": str(experiment_row["protocol_id"]),
+                "protocol_version": str(experiment_row["protocol_version"]),
+                "scientific_schema_id": str(experiment_row["scientific_schema_id"]) if experiment_row.get("scientific_schema_id") else None,
+                "scientific_schema_version": experiment_row.get("scientific_schema_version"),
+                "scientific_schema_sha256": str(experiment_row["scientific_schema_sha256"]).strip() if experiment_row.get("scientific_schema_sha256") else None,
+            }
         request_digest = content
         if scientific_reference is not None:
             request_digest += b"\x00" + str(project_id).encode() + b"\x00" + str(scientific_schema_id).encode()
+        if experiment_reference is not None:
+            request_digest += (
+                b"\x00" + str(experiment_id).encode()
+                + b"\x00" + str(protocol_id).encode()
+                + b"\x00" + str(protocol_reference["version"]).encode()
+                + b"\x00" + protocol_reference["protocol_sha256"].encode()
+            )
         content_hash = hashlib.sha256(request_digest).hexdigest()
 
         if idempotency_key is not None:
@@ -459,6 +720,8 @@ class SupabaseImportService:
             "scientific_schema_id": scientific_reference["scientific_schema_id"] if scientific_reference else None,
             "scientific_schema_version": scientific_reference["version"] if scientific_reference else None,
             "scientific_schema_sha256": scientific_reference["schema_sha256"] if scientific_reference else None,
+            "experiment_id": str(experiment_id) if experiment_id else None,
+            "protocol_id": str(protocol_id) if protocol_id else None,
             "created_at": _now(),
             "updated_at": _now(),
             "completed_at": None,
@@ -568,6 +831,9 @@ class SupabaseImportService:
         }
         if scientific_reference is not None:
             receipt_hash_payload["scientific_schema"] = scientific_reference
+        if experiment_reference is not None:
+            receipt_hash_payload["experiment"] = experiment_reference
+            receipt_hash_payload["protocol"] = protocol_reference
         receipt_hash = sha256_v1_hex(receipt_hash_payload)
         head_hash = (
             result.receipt.event_chain[-1]["event_hash"]
@@ -591,6 +857,7 @@ class SupabaseImportService:
                     "accepted_count": result.accepted_count,
                     "rejected_count": result.rejected_count,
                     **({"scientific_schema": scientific_reference} if scientific_reference else {}),
+                    **({"experiment": experiment_reference, "protocol": protocol_reference} if experiment_reference else {}),
                 },
                 "report_json": report_json,
                 "receipt_hash": receipt_hash,
@@ -617,6 +884,8 @@ class SupabaseImportService:
             "comparison_not_applicable_count": result.comparison_not_applicable_count,
             "storage_path": storage_path,
             "scientific_schema": scientific_reference,
+            "experiment": experiment_reference,
+            "protocol": protocol_reference,
             "created_at": now,
         }
         if idempotency_key is not None:
@@ -645,6 +914,8 @@ class SupabaseImportService:
                 "scientific_schema_id": row.get("scientific_schema_id"),
                 "scientific_schema_version": row.get("scientific_schema_version"),
                 "scientific_schema_sha256": str(row.get("scientific_schema_sha256")).strip() if row.get("scientific_schema_sha256") else None,
+                "experiment_id": str(row["experiment_id"]) if row.get("experiment_id") else None,
+                "protocol_id": str(row["protocol_id"]) if row.get("protocol_id") else None,
             }
             for row in self.repository.list_imports(organization_id)
         ]
@@ -680,6 +951,8 @@ class SupabaseImportService:
             "scientific_schema_id": row.get("scientific_schema_id"),
             "scientific_schema_version": row.get("scientific_schema_version"),
             "scientific_schema_sha256": str(row.get("scientific_schema_sha256")).strip() if row.get("scientific_schema_sha256") else None,
+            "experiment_id": str(row["experiment_id"]) if row.get("experiment_id") else None,
+            "protocol_id": str(row["protocol_id"]) if row.get("protocol_id") else None,
         }
 
     def list_records(self, organization_id: str, import_id: str) -> list[dict[str, Any]]:
@@ -785,6 +1058,38 @@ class SupabaseImportService:
                 and str(schema.get("version")) == str(row.get("scientific_schema_version"))
                 and str(schema.get("schema_sha256", "")).strip() == str(row.get("scientific_schema_sha256", "")).strip()
             )
+        protocol_reference_valid = True
+        experiment_reference_valid = True
+        if row.get("experiment_id") is not None or row.get("protocol_id") is not None:
+            experiment_reference_valid = bool(
+                row.get("experiment_id") and row.get("protocol_id")
+            )
+            experiment = None
+            if row.get("experiment_id"):
+                experiment = self.repository.get_experiment(organization_id, str(row["experiment_id"]))
+            experiment_reference_valid = bool(
+                experiment_reference_valid
+                and experiment
+                and str(experiment.get("protocol_id")) == str(row.get("protocol_id"))
+                and str(experiment.get("project_id")) == str(row.get("scientific_project_id"))
+            )
+            if experiment and experiment.get("scientific_schema_id") is not None:
+                experiment_reference_valid = bool(
+                    experiment_reference_valid
+                    and str(experiment.get("scientific_schema_id")) == str(row.get("scientific_schema_id"))
+                    and str(experiment.get("scientific_schema_version")) == str(row.get("scientific_schema_version"))
+                    and str(experiment.get("scientific_schema_sha256", "")).strip() == str(row.get("scientific_schema_sha256", "")).strip()
+                )
+            protocol = None
+            if row.get("protocol_id"):
+                protocol = self.repository.get_protocol(organization_id, str(row["protocol_id"]))
+            protocol_reference_valid = bool(
+                protocol
+                and experiment
+                and str(protocol.get("id")) == str(experiment.get("protocol_id"))
+                and str(protocol.get("version")) == str(experiment.get("protocol_version"))
+                and str(protocol.get("project_id")) == str(row.get("scientific_project_id"))
+            )
         receipt_hash_valid = False
         if receipt is not None and receipt.get("receipt_json") is not None:
             receipt_payload = {
@@ -795,6 +1100,9 @@ class SupabaseImportService:
             }
             if row.get("scientific_schema_id") is not None:
                 receipt_payload["scientific_schema"] = receipt["receipt_json"].get("scientific_schema")
+            if row.get("experiment_id") is not None:
+                receipt_payload["experiment"] = receipt["receipt_json"].get("experiment")
+                receipt_payload["protocol"] = receipt["receipt_json"].get("protocol")
             receipt_hash_valid = sha256_v1_hex(receipt_payload) == str(receipt.get("receipt_hash", "")).strip()
         valid = bool(
             receipt is not None
@@ -804,6 +1112,8 @@ class SupabaseImportService:
             and receipt.get("verifiable", False)
             and receipt_hash_valid
             and schema_reference_valid
+            and protocol_reference_valid
+            and experiment_reference_valid
         )
         return {
             "import_id": import_id,
@@ -816,6 +1126,8 @@ class SupabaseImportService:
             "receipt_verifiable": bool(receipt and receipt.get("verifiable", False)),
             "receipt_hash_valid": receipt_hash_valid,
             "schema_reference_valid": schema_reference_valid,
+            "protocol_reference_valid": protocol_reference_valid,
+            "experiment_reference_valid": experiment_reference_valid,
             "event_count": len(events),
             "integrity_note": (
                 "SHA-256 verification proves internal consistency only; it is "
@@ -913,6 +1225,85 @@ def create_supabase_app(
         )
         return JSONResponse(created, status_code=201)
 
+    @api.post("/api/v1/protocols")
+    async def create_protocol(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> JSONResponse:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        try:
+            body = json.loads(await request.body())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail={"error": "invalid_json"}) from exc
+        if not isinstance(body, dict) or not isinstance(body.get("project_id"), str):
+            raise HTTPException(status_code=422, detail={"error": "invalid_request"})
+        created = service.create_protocol(
+            user_id=user_id,
+            organization_id=organization_id,
+            project_id=body["project_id"],
+            payload=body.get("protocol_payload", body),
+        )
+        return JSONResponse(created, status_code=201)
+
+    @api.get("/api/v1/protocols")
+    async def list_protocols(
+        project_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        items = service.list_protocols(organization_id, project_id)
+        return {"organization_id": organization_id, "protocols": items, "count": len(items)}
+
+    @api.get("/api/v1/protocols/{protocol_id}")
+    async def get_protocol(
+        protocol_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.get_protocol(organization_id, protocol_id)
+
+    @api.post("/api/v1/experiments")
+    async def create_experiment(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> JSONResponse:
+        user_id, organization_id = _context(authorization, x_organization_id)
+        service.require_write(user_id, organization_id)
+        try:
+            body = json.loads(await request.body())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail={"error": "invalid_json"}) from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail={"error": "invalid_request"})
+        created = service.create_experiment(
+            user_id=user_id, organization_id=organization_id, payload=body
+        )
+        return JSONResponse(created, status_code=201)
+
+    @api.get("/api/v1/experiments")
+    async def list_experiments(
+        project_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        items = service.list_experiments(organization_id, project_id)
+        return {"organization_id": organization_id, "experiments": items, "count": len(items)}
+
+    @api.get("/api/v1/experiments/{experiment_id}")
+    async def get_experiment(
+        experiment_id: str,
+        authorization: str | None = Header(default=None),
+        x_organization_id: str | None = Header(default=None, alias="X-Organization-Id"),
+    ) -> dict[str, Any]:
+        _, organization_id = _context(authorization, x_organization_id)
+        return service.get_experiment(organization_id, experiment_id)
+
     @api.post("/api/v1/imports")
     async def create_import(
         request: Request,
@@ -923,12 +1314,16 @@ def create_supabase_app(
         spec: str | None = Form(default=None),
         project_id: str | None = Form(default=None),
         scientific_schema_id: str | None = Form(default=None),
+        experiment_id: str | None = Form(default=None),
+        protocol_id: str | None = Form(default=None),
     ) -> JSONResponse:
         user_id, organization_id = _context(authorization, x_organization_id)
         service.require_write(user_id, organization_id)
         content_type = request.headers.get("content-type", "")
         linked_project_id: str | None = project_id
         linked_schema_id: str | None = scientific_schema_id
+        linked_experiment_id: str | None = experiment_id
+        linked_protocol_id: str | None = protocol_id
         if file is not None:
             content = await file.read()
             filename = file.filename or "import.csv"
@@ -952,6 +1347,8 @@ def create_supabase_app(
             filename = str(body.get("filename") or "import.csv")
             linked_project_id = body.get("project_id")
             linked_schema_id = body.get("scientific_schema_id")
+            linked_experiment_id = body.get("experiment_id")
+            linked_protocol_id = body.get("protocol_id")
             try:
                 spec_obj = spec_from_json(body.get("spec") or {})
             except (KeyError, TypeError, CsvImportError) as exc:
@@ -967,6 +1364,8 @@ def create_supabase_app(
             idempotency_key=idempotency_key,
             project_id=linked_project_id,
             scientific_schema_id=linked_schema_id,
+            experiment_id=linked_experiment_id,
+            protocol_id=linked_protocol_id,
         )
         return JSONResponse(result, status_code=201)
 

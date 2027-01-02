@@ -6,9 +6,9 @@ import {
   AlertTriangle, CheckCircle2, FileUp, Loader2, LogOut, RefreshCw, ShieldCheck,
 } from "lucide-react";
 import {
-  apiConfigured, authConfigured, createImport, createScientificSchema, getImport, getReceipt, getReport, listAnomalies,
-  listImports, listMonitoringProjects, listScientificSchemas, loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
-  type AuthSession, type ImtAnomaly, type ImtCreateImportResult, type ImtImportDetail, type ImtReceipt,
+  apiConfigured, authConfigured, createExperiment, createImport, createProtocol, createScientificSchema, getImport, getReceipt, getReport, listAnomalies,
+  listExperiments, listImports, listMonitoringProjects, listProtocols, listScientificSchemas, loadStoredSession, restoreSession, signInWithPassword, signOut, verifyImport,
+  type AuthSession, type ImtAnomaly, type ImtCreateImportResult, type ImtExperiment, type ImtImportDetail, type ImtProtocol, type ImtReceipt,
   type ImtImportSummary, type ImtReport, type ImtVerifyResult, type ImtScientificSchema, type MonitoringProject,
 } from "@/lib/imt-api";
 import { parseCsvPreview, validateImportSpec, type CsvPreview } from "@/lib/csv-preview";
@@ -64,6 +64,15 @@ export default function ImportsPage() {
   const [selectedSchemaId, setSelectedSchemaId] = useState("");
   const [schemaDraft, setSchemaDraft] = useState(NEW_SCHEMA_TEMPLATE);
   const [schemaSaving, setSchemaSaving] = useState(false);
+  const [protocols, setProtocols] = useState<ImtProtocol[]>([]);
+  const [selectedProtocolId, setSelectedProtocolId] = useState("");
+  const [experiments, setExperiments] = useState<ImtExperiment[]>([]);
+  const [selectedExperimentId, setSelectedExperimentId] = useState("");
+  const [protocolDraft, setProtocolDraft] = useState('{\n  "code": "mil.field-trial",\n  "version": "1.0.0",\n  "title": "Protocole essai mil",\n  "protocol": { "steps": [] }\n}');
+  const [protocolSaving, setProtocolSaving] = useState(false);
+  const [experimentCode, setExperimentCode] = useState("");
+  const [experimentTitle, setExperimentTitle] = useState("");
+  const [experimentSaving, setExperimentSaving] = useState(false);
   const specIssues = useMemo(() => preview ? importSpecErrors(spec, preview.headers, delimiter) : [], [spec, preview, delimiter]);
 
   useEffect(() => {
@@ -116,6 +125,18 @@ export default function ImportsPage() {
     return () => { active = false; };
   }, [session, selectedProjectId]);
 
+  useEffect(() => {
+    if (!session || !selectedProjectId) { setProtocols([]); setExperiments([]); return; }
+    let active = true;
+    void listProtocols(session.accessToken, selectedProjectId).then((items) => {
+      if (active) setProtocols(items);
+    }).catch((err) => { if (active) setError(errorText(err)); });
+    void listExperiments(session.accessToken, selectedProjectId).then((items) => {
+      if (active) setExperiments(items);
+    }).catch((err) => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [session, selectedProjectId]);
+
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true); setError(null);
@@ -162,7 +183,11 @@ export default function ImportsPage() {
       const schemaLink = selectedSchema && selectedProjectId
         ? { project_id: selectedProjectId, scientific_schema_id: selectedSchema.scientific_schema_id }
         : undefined;
-      const result = await createImport(session.accessToken, file, spec, schemaLink);
+      const selectedExperiment = experiments.find((item) => item.experiment_id === selectedExperimentId);
+      const experimentLink = selectedExperiment
+        ? { experiment_id: selectedExperiment.experiment_id, protocol_id: selectedExperiment.protocol_id }
+        : undefined;
+      const result = await createImport(session.accessToken, file, spec, schemaLink, experimentLink);
       setUploadResult(result);
       setFile(null); setPreview(null); setSpec(""); setConfirmed(false);
       setSelected(null); setAnomalies([]); setReport(null); setReceipt(null); setVerify(null);
@@ -170,6 +195,38 @@ export default function ImportsPage() {
     } catch (err) {
       setError(errorText(err));
     } finally { setBusy(false); }
+  }
+
+  async function saveProtocol() {
+    if (!session || !selectedProjectId) return;
+    setProtocolSaving(true); setError(null);
+    try {
+      const payload = JSON.parse(protocolDraft) as Parameters<typeof createProtocol>[2];
+      const created = await createProtocol(session.accessToken, selectedProjectId, payload);
+      setProtocols((current) => [...current.filter((item) => item.protocol_id !== created.protocol_id), created]);
+      setSelectedProtocolId(created.protocol_id);
+    } catch (err) {
+      setError(errorText(err));
+    } finally { setProtocolSaving(false); }
+  }
+
+  async function saveExperiment() {
+    if (!session || !selectedProjectId || !selectedProtocolId) return;
+    setExperimentSaving(true); setError(null);
+    try {
+      const created = await createExperiment(session.accessToken, {
+        project_id: selectedProjectId,
+        protocol_id: selectedProtocolId,
+        code: experimentCode.trim(),
+        title: experimentTitle.trim(),
+        ...(selectedSchemaId ? { scientific_schema_id: selectedSchemaId } : {}),
+      });
+      setExperiments((current) => [...current.filter((item) => item.experiment_id !== created.experiment_id), created]);
+      setSelectedExperimentId(created.experiment_id);
+      setExperimentCode(""); setExperimentTitle("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally { setExperimentSaving(false); }
   }
 
   async function saveScientificSchema() {
@@ -248,6 +305,8 @@ export default function ImportsPage() {
           {uploadResult.row_count != null ? ` · ${uploadResult.row_count} lignes` : ""}
           {uploadResult.accepted_count != null ? ` · ${uploadResult.accepted_count} acceptées` : ""}
           {uploadResult.scientific_schema ? ` · ${uploadResult.scientific_schema.schema_id} v${uploadResult.scientific_schema.version}` : " · sans schéma scientifique lié"}
+          {uploadResult.protocol ? ` · protocole ${uploadResult.protocol.code} v${uploadResult.protocol.version} · ${uploadResult.protocol.protocol_sha256.slice(0, 12)}` : ""}
+          {uploadResult.experiment ? ` · expérimentation ${uploadResult.experiment.code}` : ""}
         </p></div>
       </div>}
 
@@ -282,12 +341,32 @@ export default function ImportsPage() {
                 <p className="card-subtitle" style={{ marginTop: 5 }}>Le lien est facultatif pour les imports historiques/génériques. Pour lier un import, choisissez un projet et une version immuable; le backend vérifie leur appartenance à votre organisation.</p>
                 <label htmlFor="scientific-project" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Projet scientifique</label>
                 <select id="scientific-project" value={selectedProjectId} disabled={busy || schemaSaving}
-                  onChange={(event) => { setSelectedProjectId(event.target.value); setSelectedSchemaId(""); setSchemas([]); }}
+                  onChange={(event) => { setSelectedProjectId(event.target.value); setSelectedSchemaId(""); setSchemas([]); setSelectedProtocolId(""); setSelectedExperimentId(""); setProtocols([]); setExperiments([]); }}
                   style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }}>
                   <option value="">Aucun projet sélectionné</option>
                   {projects.map((project) => <option key={project.id} value={project.id}>{project.name}{project.code ? ` · ${project.code}` : ""}</option>)}
                 </select>
                 {selectedProjectId && <>
+                  <label htmlFor="protocol-version" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Version de protocole</label>
+                  <select id="protocol-version" value={selectedProtocolId} disabled={busy || protocolSaving}
+                    onChange={(event) => { setSelectedProtocolId(event.target.value); setSelectedExperimentId(""); }}
+                    style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }}>
+                    <option value="">Aucun protocole sélectionné</option>
+                    {protocols.map((item) => <option key={item.protocol_id} value={item.protocol_id}>{item.code} · v{item.version} · {item.title} · {item.status}</option>)}
+                  </select>
+                  {protocols.find((item) => item.protocol_id === selectedProtocolId) && <p className="card-subtitle" style={{ marginTop: 6 }}>
+                    SHA-256 du protocole : <code>{protocols.find((item) => item.protocol_id === selectedProtocolId)?.protocol_sha256}</code> · conformité structurelle uniquement, aucune validation scientifique.
+                  </p>}
+                  <details style={{ marginTop: 10 }}>
+                    <summary style={{ cursor: "pointer", fontWeight: 650 }}>Enregistrer une nouvelle version de protocole</summary>
+                    <p className="card-subtitle" style={{ marginTop: 7 }}>Une version de protocole est immuable. Toute évolution requiert une nouvelle version sémantique.</p>
+                    <label htmlFor="protocol-json" style={{ display: "block", marginTop: 9, fontSize: 12, fontWeight: 650 }}>Contrat JSON imt-protocol.v1</label>
+                    <textarea id="protocol-json" value={protocolDraft} onChange={(event) => setProtocolDraft(event.target.value)} rows={7}
+                      spellCheck={false} style={{ display: "block", boxSizing: "border-box", width: "100%", marginTop: 6, padding: 12, border: "1px solid var(--line)", borderRadius: 8, fontFamily: "monospace", fontSize: 11 }} />
+                    <button className="button" type="button" onClick={() => void saveProtocol()} disabled={protocolSaving || busy} style={{ marginTop: 9 }}>
+                      {protocolSaving ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} {protocolSaving ? "Enregistrement…" : "Enregistrer cette version"}
+                    </button>
+                  </details>
                   <label htmlFor="scientific-schema" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Version de schéma</label>
                   <select id="scientific-schema" value={selectedSchemaId} disabled={busy || schemaSaving}
                     onChange={(event) => setSelectedSchemaId(event.target.value)}
@@ -298,6 +377,34 @@ export default function ImportsPage() {
                   {schemas.find((item) => item.scientific_schema_id === selectedSchemaId) && <p className="card-subtitle" style={{ marginTop: 6 }}>
                     SHA-256 de la version : <code>{schemas.find((item) => item.scientific_schema_id === selectedSchemaId)?.schema_sha256}</code>
                   </p>}
+                  <label htmlFor="experiment" style={{ display: "block", marginTop: 10, fontSize: 12, fontWeight: 650 }}>Expérimentation</label>
+                  <select id="experiment" value={selectedExperimentId} disabled={busy || experimentSaving}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setSelectedExperimentId(nextId);
+                      const next = experiments.find((item) => item.experiment_id === nextId);
+                      if (next?.scientific_schema_id) setSelectedSchemaId(next.scientific_schema_id);
+                    }}
+                    style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }}>
+                    <option value="">Aucune expérimentation sélectionnée</option>
+                    {experiments.map((item) => <option key={item.experiment_id} value={item.experiment_id}>{item.code} · {item.title} · protocole v{item.protocol_version} · {item.status}</option>)}
+                  </select>
+                  {experiments.find((item) => item.experiment_id === selectedExperimentId)?.scientific_schema_id ? <p className="card-subtitle" style={{ marginTop: 6 }}>
+                    Schéma lié à l’expérimentation : <code>{experiments.find((item) => item.experiment_id === selectedExperimentId)?.scientific_schema_id}</code> v{experiments.find((item) => item.experiment_id === selectedExperimentId)?.scientific_schema_version} · SHA-256 <code>{experiments.find((item) => item.experiment_id === selectedExperimentId)?.scientific_schema_sha256}</code>
+                  </p> : null}
+                  <details style={{ marginTop: 10 }}>
+                    <summary style={{ cursor: "pointer", fontWeight: 650 }}>Créer une expérimentation</summary>
+                    <p className="card-subtitle" style={{ marginTop: 7 }}>L’expérimentation lie exactement une version de protocole et, si un schéma est sélectionné ci-dessus, cette version de schéma du même projet.</p>
+                    <label htmlFor="experiment-code" style={{ display: "block", marginTop: 9, fontSize: 12, fontWeight: 650 }}>Code de l’expérimentation</label>
+                    <input id="experiment-code" value={experimentCode} onChange={(e) => setExperimentCode(e.target.value)} placeholder="exp-2026-01"
+                      style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }} />
+                    <label htmlFor="experiment-title" style={{ display: "block", marginTop: 9, fontSize: 12, fontWeight: 650 }}>Titre</label>
+                    <input id="experiment-title" value={experimentTitle} onChange={(e) => setExperimentTitle(e.target.value)} placeholder="Essai terrain 2026"
+                      style={{ display: "block", width: "100%", maxWidth: 520, marginTop: 6, padding: "9px 11px" }} />
+                    <button className="button" type="button" onClick={() => void saveExperiment()} disabled={experimentSaving || busy || !selectedProtocolId || !experimentCode.trim() || !experimentTitle.trim()} style={{ marginTop: 9 }}>
+                      {experimentSaving ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} {experimentSaving ? "Création…" : "Créer l’expérimentation"}
+                    </button>
+                  </details>
                   <details style={{ marginTop: 12 }}>
                     <summary style={{ cursor: "pointer", fontWeight: 650 }}>Enregistrer une nouvelle version de schéma</summary>
                     <p className="card-subtitle" style={{ marginTop: 7 }}>Une version existante ne se modifie pas. Toute évolution du contenu requiert une nouvelle version sémantique.</p>
@@ -380,12 +487,14 @@ export default function ImportsPage() {
             <div className="kv-row"><dt className="kv-key">Empreinte SHA-256 rapport</dt><dd className="kv-value">{selected.report_sha256 ?? "Non disponible"}</dd></div>
             <div className="kv-row"><dt className="kv-key">Projet scientifique</dt><dd className="kv-value">{selected.scientific_project_id ?? "Aucun lien"}</dd></div>
             <div className="kv-row"><dt className="kv-key">Version de schéma · SHA-256</dt><dd className="kv-value">{selected.scientific_schema_version ? `v${selected.scientific_schema_version} · ${selected.scientific_schema_sha256}` : "Aucun lien"}</dd></div>
+            <div className="kv-row"><dt className="kv-key">Expérimentation</dt><dd className="kv-value">{selected.experiment_id ?? "Aucun lien"}</dd></div>
+            <div className="kv-row"><dt className="kv-key">Protocole</dt><dd className="kv-value">{selected.protocol_id ?? "Aucun lien"}</dd></div>
           </dl>
           <p className="card-subtitle">Une empreinte SHA-256 permet un contrôle de cohérence du contenu; elle ne constitue ni une signature électronique, ni une certification métrologique.</p>
           <button className="button" type="button" onClick={() => void runVerify()} disabled={busy} style={{ marginTop: 12 }}>
             {busy ? <Loader2 size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />} Vérifier la chaîne
           </button>
-          {verify && <p role="status" className="card-subtitle" style={{ marginTop: 10 }}>Résultat {verify.status} · chaîne d’événements {verify.event_chain_valid ? "valide" : "non valide"} · rapport {verify.report_valid === true ? "valide" : "non concluant"} · référence du schéma {verify.schema_reference_valid === false ? "non valide" : "valide"} · reçu SHA-256 {verify.receipt_hash_valid === false ? "non valide" : "valide"} · {verify.event_count} événement(s).</p>}
+          {verify && <p role="status" className="card-subtitle" style={{ marginTop: 10 }}>Résultat {verify.status} · chaîne d’événements {verify.event_chain_valid ? "valide" : "non valide"} · rapport {verify.report_valid === true ? "valide" : "non concluant"} · référence du schéma {verify.schema_reference_valid === false ? "non valide" : "valide"} · référence du protocole {verify.protocol_reference_valid === false ? "non valide" : "valide"} · référence de l’expérimentation {verify.experiment_reference_valid === false ? "non valide" : "valide"} · reçu SHA-256 {verify.receipt_hash_valid === false ? "non valide" : "valide"} · {verify.event_count} événement(s).</p>}
           <h3 className="card-title" style={{ marginTop: 18 }}>Anomalies ({anomalies.length})</h3>
           {anomalies.length === 0 ? <p className="card-subtitle" style={{ marginTop: 6 }}>Aucune donnée d’anomalie disponible ou enregistrée.</p> :
             <ul style={{ fontSize: 11 }}>{anomalies.map((a, index) => <li key={`${a.code}-${a.row ?? index}`}>{a.code} — ligne {a.row ?? "—"} — {a.column ?? "—"} : {a.detail}</li>)}</ul>}
