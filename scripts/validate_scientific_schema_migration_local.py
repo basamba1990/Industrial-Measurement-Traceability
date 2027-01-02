@@ -5,6 +5,10 @@ Run from the repository root on a sandbox/test machine with PostgreSQL and
 sudo access: python scripts/validate_scientific_schema_migration_local.py
 This script never reads a remote URL and drops only the uniquely named local DB
 it creates. It provisions no data outside that disposable database.
+
+In CI (or any TCP-reachable test PostgreSQL), set PGHOST/PGPORT/PGUSER and
+PGPASSWORD instead: the script then connects with plain `psql` and honours
+those variables. Without PGHOST it keeps the local `sudo -u postgres` mode.
 """
 from __future__ import annotations
 
@@ -17,12 +21,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "supabase" / "migrations"
 DB_NAME = f"imt_scientific_accept_{os.getpid()}"
+USE_TCP = bool(os.environ.get("PGHOST"))
+
+
+def _psql_command(*, database: str, tuples: bool = False) -> list[str]:
+    if USE_TCP:
+        command = ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", database]
+    else:
+        command = ["sudo", "-u", "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", database]
+    if tuples:
+        command.append("-At")
+    return command
 
 
 def psql(sql: str, *, database: str = DB_NAME, tuples: bool = False) -> str:
-    command = ["sudo", "-u", "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", database]
-    if tuples:
-        command.append("-At")
+    command = _psql_command(database=database, tuples=tuples)
     command.extend(["-c", sql])
     result = subprocess.run(command, check=False, text=True, capture_output=True)
     if result.returncode:
@@ -76,7 +89,7 @@ $$;
         applied = []
         for migration in sorted(MIGRATIONS.glob("*.sql")):
             subprocess.run(
-                ["sudo", "-u", "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", DB_NAME],
+                _psql_command(database=DB_NAME),
                 check=True,
                 stdout=subprocess.DEVNULL,
                 input=migration.read_text(encoding="utf-8"),

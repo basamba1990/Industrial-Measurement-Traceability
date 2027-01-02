@@ -231,8 +231,8 @@ def spec_from_json(raw: dict[str, Any]) -> CsvImportSpec:
     )
 
 
-class DuplicateScientificSchemaVersion(ValueError):
-    pass
+class ScientificSchemaIntegrityError(ValueError):
+    """Stored scientific schema is unreadable or its digest does not match."""
 
 
 class SupabaseImportService:
@@ -392,7 +392,12 @@ class SupabaseImportService:
                 dataset_schema = ScientificDatasetSchema.from_dict(stored_schema)
                 expected_hash = sha256_v1_hex(dataset_schema.to_dict())
                 if not hmac.compare_digest(expected_hash, str(schema_row.get("schema_sha256", "")).strip()):
-                    raise ValueError("stored schema hash mismatch")
+                    raise ScientificSchemaIntegrityError("stored schema hash mismatch")
+            except ScientificSchemaIntegrityError as exc:
+                raise HTTPException(status_code=409, detail={"error": "scientific_schema_integrity_error"}) from exc
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=409, detail={"error": "scientific_schema_integrity_error"}) from exc
+            try:
                 self.csv_service.validate_spec(spec)
                 self.csv_service.validate_schema_binding(spec, dataset_schema)
             except (TypeError, ValueError, CsvImportError) as exc:
